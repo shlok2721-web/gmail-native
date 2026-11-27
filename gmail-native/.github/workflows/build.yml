@@ -1,0 +1,153 @@
+name: Build and Test
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Format, lint, test and build (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install GTK and system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libgtk-4-dev \
+            libadwaita-1-dev \
+            libdbus-1-dev
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      # ------------------------------------------------------------
+      # AUTOMATIC CODE REPAIR
+      # ------------------------------------------------------------
+
+      - name: Automatically format Rust code
+        run: cargo fmt --all
+
+      - name: Apply Rust compiler fixes
+        continue-on-error: true
+        run: |
+          cargo fix \
+            --allow-dirty \
+            --allow-staged \
+            --all-targets \
+            --all-features
+
+      - name: Apply automatic Clippy fixes
+        continue-on-error: true
+        run: |
+          cargo clippy \
+            --fix \
+            --allow-dirty \
+            --allow-staged \
+            --all-targets \
+            --all-features
+
+      # ------------------------------------------------------------
+      # COMMIT AUTOMATIC FIXES
+      # ------------------------------------------------------------
+
+      - name: Commit automatic Rust fixes
+        if: github.event_name != 'pull_request' && github.actor != 'dependabot[bot]'
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "ci: apply automatic Rust fixes [skip ci]"
+          file_pattern: "**/*.rs"
+
+      # ------------------------------------------------------------
+      # STRICT VERIFICATION
+      # ------------------------------------------------------------
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run strict Clippy checks
+        run: |
+          cargo clippy \
+            --all-targets \
+            --all-features \
+            -- -D warnings
+
+      - name: Compile all targets
+        run: cargo check --all-targets --all-features
+
+      - name: Run test suite
+        run: cargo test --all-targets --all-features
+
+      # ------------------------------------------------------------
+      # RELEASE BUILD
+      # ------------------------------------------------------------
+
+      - name: Build optimized release binary
+        run: cargo build --release --locked
+        continue-on-error: false
+
+      # ------------------------------------------------------------
+      # PACKAGE APPLICATION
+      # ------------------------------------------------------------
+
+      - name: Assemble build artifact
+        run: |
+          set -euo pipefail
+
+          APP_NAME="gmail-native"
+          DIST_DIR="dist/${APP_NAME}"
+
+          test -x "target/release/${APP_NAME}"
+          mkdir -p "${DIST_DIR}/data"
+
+          install -m 0755 "target/release/${APP_NAME}" "${DIST_DIR}/${APP_NAME}"
+          cp -a data/desktop "${DIST_DIR}/data/"
+          cp -a data/icons "${DIST_DIR}/data/"
+          cp -a data/styles "${DIST_DIR}/data/"
+
+          cat > "${DIST_DIR}/BUILD-INFO.txt" <<EOF
+          Application: ${APP_NAME}
+          Version: $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          Commit: ${GITHUB_SHA}
+          Workflow run: ${GITHUB_RUN_ID}
+          Target: $(rustc -vV | sed -n 's/^host: //p')
+          Build profile: release
+          EOF
+
+          tar -czf "${APP_NAME}-linux-x86_64.tar.gz" -C dist "${APP_NAME}"
+
+      # ------------------------------------------------------------
+      # UPLOAD ARTIFACT
+      # ------------------------------------------------------------
+
+      - name: Upload Linux build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gmail-native-linux-x86_64
+          path: gmail-native-linux-x86_64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
