@@ -22,9 +22,8 @@
 //! icon (such as the bundled pack in `data/icons`) must be saved *without* the `-symbolic`
 //! suffix (`starred.svg`): the loader accepts that name for the same icon, and GTK then
 //! leaves its colours alone. An exact-name file wins over the plain one. Overrides apply to
-//! icons created through [`Icon::gicon`] / [`Icon::image`] / [`Icon::set_on`]. The plain
-//! `&str` constants below are kept for older call sites and resolve through the theme only.
-//! A name without a file falls back to the theme, and to [`Icon::fallback`] if the theme
+//! icons created through [`Icon::gicon`] / [`Icon::image`] / [`Icon::set_on`]. A name without
+//! a file falls back to the theme, and to [`Icon::fallback`] if the theme
 //! lacks it.
 
 use std::collections::HashMap;
@@ -44,7 +43,9 @@ const MAX_OVERRIDE_BYTES: u64 = 2 * 1024 * 1024;
 /// theme name and the "all icons" slice can never drift apart.
 macro_rules! define_icons {
     ($( $(#[$doc:meta])* $variant:ident => $name:literal, )*) => {
-        /// A UI icon. [`Icon::name`] is the GTK icon name and the override file stem.
+        /// A UI icon. Some Gmail actions have catalogue entries before their controls are
+        /// wired into the current UI; retain those names without suppressing lints elsewhere.
+        #[allow(dead_code)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Icon {
             $( $(#[$doc])* $variant, )*
@@ -52,6 +53,7 @@ macro_rules! define_icons {
 
         impl Icon {
             /// Every icon, e.g. to list overridable names or to preload them.
+            #[allow(dead_code)]
             pub const ALL: &'static [Icon] = &[ $( Icon::$variant, )* ];
 
             /// GTK icon name; also the file stem for overrides (`<name>.svg`).
@@ -221,33 +223,11 @@ impl Icon {
     }
 }
 
-// ---- legacy `&str` names (existing call sites) ----------------------------------------
-
-pub const APP_LOGO: &str = Icon::Inbox.name();
-pub const SIDEBAR: &str = Icon::Sidebar.name();
-pub const SETTINGS: &str = Icon::Settings.name();
-pub const COMPOSE: &str = Icon::Compose.name();
-pub const LABEL: &str = Icon::Label.name();
-pub const REFRESH: &str = Icon::Refresh.name();
-pub const PREVIOUS: &str = Icon::Previous.name();
-pub const NEXT: &str = Icon::Next.name();
-pub const STAR_ON: &str = Icon::StarOn.name();
-pub const STAR_OFF: &str = Icon::StarOff.name();
-pub const ATTACHMENT: &str = Icon::Attachment.name();
-pub const ERROR: &str = Icon::Error.name();
-
-pub fn system_label(label: SystemLabel) -> &'static str {
-    Icon::for_system_label(label).name()
-}
-
-pub fn category(category: Category) -> &'static str {
-    Icon::for_category(category).name()
-}
-
 // ---- mapping Gmail API data to icons ---------------------------------------------------
 
 /// Icon for a Gmail label id such as `INBOX` or `CATEGORY_SOCIAL`. `None` for ids without a
 /// dedicated glyph (user labels like `Label_12`, `CHAT`, ...).
+#[allow(dead_code)] // Useful for mapping Gmail label IDs in label-oriented UI components.
 pub fn for_gmail_label_id(id: &str) -> Option<Icon> {
     Some(match id {
         "INBOX" | "UNREAD" | "CATEGORY_PERSONAL" => Icon::Inbox,
@@ -267,6 +247,7 @@ pub fn for_gmail_label_id(id: &str) -> Option<Icon> {
 
 /// Icon for a label from `users.labels.list`: system labels get their own glyph, everything
 /// else the generic tag.
+#[allow(dead_code)] // Kept for Gmail label rows that need system-label-specific glyphs.
 pub fn for_label(label: &Label) -> Icon {
     match label.kind {
         LabelKind::System => for_gmail_label_id(label.id.as_str()).unwrap_or(Icon::Label),
@@ -276,6 +257,7 @@ pub fn for_label(label: &Label) -> Icon {
 
 /// Icon for an attachment. The MIME type from the message part is trusted first; generic
 /// types (`application/octet-stream`, which Gmail often reports) fall back to the extension.
+#[allow(dead_code)] // Used when attachment rows expose MIME-aware file icons.
 pub fn for_attachment(filename: &str, mime_type: Option<&str>) -> Icon {
     mime_type
         .and_then(icon_for_mime)
@@ -283,6 +265,7 @@ pub fn for_attachment(filename: &str, mime_type: Option<&str>) -> Icon {
         .unwrap_or(Icon::FileGeneric)
 }
 
+#[allow(dead_code)] // Retained for Gmail attachment-type icon mapping.
 fn icon_for_mime(mime: &str) -> Option<Icon> {
     // Drop parameters ("text/plain; charset=utf-8") and compare case-insensitively.
     let essence = mime.split(';').next()?.trim().to_ascii_lowercase();
@@ -328,12 +311,14 @@ fn icon_for_mime(mime: &str) -> Option<Icon> {
 }
 
 /// Last extension of `filename`, without allocating. Hidden files (`.bashrc`) have none.
+#[allow(dead_code)] // Retained for Gmail attachment-type icon mapping.
 fn extension(filename: &str) -> Option<&str> {
     let (stem, ext) = filename.rsplit_once('.')?;
     (!stem.is_empty() && !ext.is_empty()).then_some(ext)
 }
 
 /// Icon for a file extension (no leading dot, any case). `None` when unknown.
+#[allow(dead_code)] // Retained for Gmail attachment-type icon mapping.
 fn icon_for_extension(ext: &str) -> Option<Icon> {
     let is = |list: &[&str]| list.iter().any(|e| ext.eq_ignore_ascii_case(e));
     Some(
@@ -532,10 +517,10 @@ mod tests {
     #[test]
     fn every_system_label_and_category_has_an_icon() {
         for label in SystemLabel::SIDEBAR {
-            assert!(!system_label(label).is_empty());
+            assert!(!Icon::for_system_label(label).name().is_empty());
         }
         for category in Category::DEFAULT_TABS {
-            assert!(!self::category(category).is_empty());
+            assert!(!Icon::for_category(category).name().is_empty());
         }
     }
 

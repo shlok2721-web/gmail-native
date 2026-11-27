@@ -74,7 +74,7 @@ pub struct SendJob {
 
 #[derive(Debug)]
 pub enum ComposeOutput {
-    ReadyToSend(SendJob),
+    ReadyToSend(Box<SendJob>),
     /// The first save created this server draft (lets the main window avoid opening it twice).
     DraftCreated {
         compose_id: u64,
@@ -163,8 +163,6 @@ struct Ui {
     shell: adw::ToolbarView,
     toasts: adw::ToastOverlay,
     title: adw::WindowTitle,
-    banner: adw::Banner,
-    from: Option<gtk::DropDown>,
     to: RecipientField,
     cc: RecipientField,
     bcc: RecipientField,
@@ -439,8 +437,6 @@ impl SimpleComponent for ComposeWindow {
                 shell,
                 toasts,
                 title,
-                banner,
-                from: from_dropdown,
                 to,
                 cc,
                 bcc,
@@ -773,7 +769,7 @@ impl ComposeWindow {
         self.force_close.set(true);
         self.window.destroy();
         if let Some(job) = job {
-            let _ = sender.output(ComposeOutput::ReadyToSend(job));
+            let _ = sender.output(ComposeOutput::ReadyToSend(Box::new(job)));
         }
         let _ = sender.output(ComposeOutput::Closed(self.id));
     }

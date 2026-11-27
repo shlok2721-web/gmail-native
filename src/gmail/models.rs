@@ -19,10 +19,10 @@ pub struct HistoryList {
     pub history_id: Option<String>,
 }
 
+/// One Gmail history entry. The poller only tests whether the history array is empty,
+/// so unknown fields (including Gmail's entry id) are deliberately ignored.
 #[derive(Debug, Deserialize)]
-pub struct HistoryRef {
-    pub id: String,
-}
+pub struct HistoryRef {}
 
 #[derive(Debug, Deserialize)]
 pub struct LabelList {
@@ -85,14 +85,6 @@ pub struct DraftList {
     #[serde(default)]
     pub drafts: Vec<DraftResource>,
     pub next_page_token: Option<String>,
-}
-
-/// Response of `drafts.send` / `messages.send`.
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SentResource {
-    pub id: Option<String>,
-    pub thread_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

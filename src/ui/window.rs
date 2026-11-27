@@ -1914,7 +1914,7 @@ impl SimpleComponent for Window {
                         composer.draft_id = Some(draft_id);
                     }
                 }
-                ComposeOutput::ReadyToSend(job) => self.schedule_send(job, &sender),
+                ComposeOutput::ReadyToSend(job) => self.schedule_send(*job, &sender),
                 ComposeOutput::Closed(id) => {
                     self.composers.retain(|c| c.id != id);
                     self.refresh_after_compose(&sender);
@@ -1949,14 +1949,15 @@ impl SimpleComponent for Window {
                 });
             }
             WindowInput::SendFinished { job_id, result } => match result {
-                SendResult::Sent(_) => self.send_succeeded(job_id, &sender),
+                SendResult::Sent => self.send_succeeded(job_id, &sender),
                 SendResult::NotSent(error) if error.is_signed_out() => {
                     self.clear_session(SignInState::Failed(error.user_message()));
                 }
                 SendResult::NotSent(error) => {
                     self.send_failed(job_id, &error.user_message(), &sender)
                 }
-                SendResult::Unknown(_) => {
+                SendResult::Unknown(error) => {
+                    tracing::warn!(%error, "send outcome is ambiguous; checking Gmail before offering retry");
                     // Never retry blindly: ask Gmail what happened first.
                     let Some(session) = self.session.clone() else {
                         return;

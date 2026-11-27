@@ -16,11 +16,12 @@
 use std::time::Duration;
 
 use reqwest::Method;
+use serde::de::IgnoredAny;
 use serde_json::json;
 
 use super::client::{require_valid_id, Body, GmailClient, RetryPolicy, Spec};
 use super::mime::is_safe_message_id;
-use super::models::{MessageList, SentResource};
+use super::models::MessageList;
 use super::API_BASE;
 use crate::errors::{AppError, Result};
 
@@ -28,15 +29,9 @@ use crate::errors::{AppError, Result};
 /// moment before asking what happened.
 const SETTLE_DELAY: Duration = Duration::from_secs(2);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SentMessage {
-    pub message_id: Option<String>,
-    pub thread_id: Option<String>,
-}
-
 #[derive(Debug)]
 pub enum SendResult {
-    Sent(SentMessage),
+    Sent,
     /// Gmail refused, or the request never went out. The draft is untouched.
     NotSent(AppError),
     /// The request may or may not have been processed. Never retry blindly.
@@ -68,11 +63,10 @@ impl GmailClient {
             policy: RetryPolicy::NoBlindRetry,
             timeout: None,
         };
-        match self.call::<SentResource>(&spec).await {
-            Ok(sent) => SendResult::Sent(SentMessage {
-                message_id: sent.id,
-                thread_id: sent.thread_id,
-            }),
+        match self.call::<IgnoredAny>(&spec).await {
+            // The UI only needs the success state. Ignore the response object so its IDs
+            // are not allocated and immediately discarded.
+            Ok(_) => SendResult::Sent,
             Err(failure) if failure.ambiguous => SendResult::Unknown(failure.error),
             Err(failure) => SendResult::NotSent(failure.error),
         }
@@ -125,10 +119,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sent_resource_tolerates_missing_fields() {
-        let full: SentResource = serde_json::from_str(r#"{"id":"m","threadId":"t"}"#).unwrap();
-        assert_eq!(full.id.as_deref(), Some("m"));
-        let empty: SentResource = serde_json::from_str("{}").unwrap();
-        assert!(empty.id.is_none() && empty.thread_id.is_none());
+    fn sent_response_can_be_ignored_without_retaining_gmail_ids() {
+        let _: IgnoredAny = serde_json::from_str(r#"{"id":"m","threadId":"t"}"#).unwrap();
+        let _: IgnoredAny = serde_json::from_str("{}").unwrap();
     }
 }

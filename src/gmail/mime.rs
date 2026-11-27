@@ -265,11 +265,13 @@ mod tests {
         assert!(build_message(&sample(), "x@y.z>\r\nBcc: evil@example.org").is_err());
 
         // Names with specials survive intact instead of being parsed as extra recipients.
-        let mut d = Draft::default();
-        d.to = vec![Address {
-            name: Some("Eve <evil@example.org>, Mallory".into()),
-            email: "eve@example.com".into(),
-        }];
+        let d = Draft {
+            to: vec![Address {
+                name: Some("Eve <evil@example.org>, Mallory".into()),
+                email: "eve@example.com".into(),
+            }],
+            ..Draft::default()
+        };
         let raw = build_message(&d, "m@example.com").unwrap();
         let back = parse_draft(&raw, None).unwrap();
         assert_eq!(back.to.len(), 1);
@@ -290,8 +292,10 @@ mod tests {
 
     #[test]
     fn long_lines_and_non_ascii_bodies_survive() {
-        let mut d = Draft::default();
-        d.body = format!("{}\n{}", "ß".repeat(3000), "plain ascii line");
+        let d = Draft {
+            body: format!("{}\n{}", "ß".repeat(3000), "plain ascii line"),
+            ..Draft::default()
+        };
         let raw = build_message(&d, "m@example.com").unwrap();
         for line in raw.split(|b| *b == b'\n') {
             assert!(line.len() <= 1000, "RFC 5322 line limit");

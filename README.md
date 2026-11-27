@@ -11,7 +11,7 @@ A Gmail-only desktop client written in Rust with GTK4 / libadwaita (via Relm4). 
 | M4 Compose, reply, send, drafts | next |
 
 ## Build prerequisites (Linux)
-GTK 4.12+, libadwaita 1.4+, `libdbus-1-dev` (keyring), a Rust toolchain >= 1.80.
+GTK 4.12+, libadwaita 1.4+, `libdbus-1-dev` (keyring), a Rust toolchain >= 1.98 (see `rust-version` in `Cargo.toml`).
 
 ## Configure Google access
 1. Google Cloud Console -> enable the **Gmail API**.
