@@ -44,7 +44,7 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
-      # Apply mechanical fixes before running the strict verification steps.
+      # First formatting pass: fixes existing formatting issues.
       - name: Automatically format Rust code
         run: cargo fmt --all
 
@@ -58,16 +58,12 @@ jobs:
             --all-targets \
             --all-features
 
-      # Reformat files potentially modified by Clippy.
-      - name: Reformat after automatic fixes
+      # Clippy may modify Rust files, so format them again before committing.
+      - name: Reformat after automatic Clippy fixes
         run: cargo fmt --all
 
-      # Ensure formatting is clean before committing.
-      - name: Verify Rust formatting
-        run: cargo fmt --all -- --check
-
-      # Persist automatic corrections on branches where the workflow token can
-      # push. Pull-request builds (especially fork PRs) remain read-only.
+      # Persist all tracked Rust source fixes on writable branch runs.
+      # Pull-request builds (especially fork PRs) remain read-only.
       - name: Commit automatic Rust fixes
         if: github.event_name != 'pull_request' && github.actor != 'dependabot[bot]'
         uses: stefanzweifel/git-auto-commit-action@v5
@@ -75,6 +71,7 @@ jobs:
           commit_message: "ci: apply automatic Rust fixes [skip ci]"
           file_pattern: "**/*.rs"
 
+      # This is now a verification step, not a repair step.
       - name: Check formatting
         run: cargo fmt --all -- --check
 
