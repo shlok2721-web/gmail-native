@@ -58,6 +58,14 @@ jobs:
             --all-targets \
             --all-features
 
+      # Reformat files potentially modified by Clippy.
+      - name: Reformat after automatic fixes
+        run: cargo fmt --all
+
+      # Ensure formatting is clean before committing.
+      - name: Verify Rust formatting
+        run: cargo fmt --all -- --check
+
       # Persist automatic corrections on branches where the workflow token can
       # push. Pull-request builds (especially fork PRs) remain read-only.
       - name: Commit automatic Rust fixes
