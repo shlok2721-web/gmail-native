@@ -106,7 +106,9 @@ impl DraftSync {
             return match self.ids.take() {
                 Some(ids) => {
                     self.flight = Some(Flight::Deleting);
-                    Some(SyncStep::Delete { draft_id: ids.draft_id })
+                    Some(SyncStep::Delete {
+                        draft_id: ids.draft_id,
+                    })
                 }
                 None => {
                     // Nothing exists on the server (yet); the discard is complete.
@@ -127,7 +129,10 @@ impl DraftSync {
         self.flight = Some(Flight::Saving(revision));
         Some(match &self.ids {
             None => SyncStep::Create { revision },
-            Some(ids) => SyncStep::Update { ids: ids.clone(), revision },
+            Some(ids) => SyncStep::Update {
+                ids: ids.clone(),
+                revision,
+            },
         })
     }
 
@@ -198,7 +203,10 @@ mod tests {
     use super::*;
 
     fn ids(id: &str) -> ServerIds {
-        ServerIds { draft_id: id.to_owned(), thread_id: Some("t".to_owned()) }
+        ServerIds {
+            draft_id: id.to_owned(),
+            thread_id: Some("t".to_owned()),
+        }
     }
 
     #[test]
@@ -209,7 +217,10 @@ mod tests {
 
         sync.edit();
         assert_eq!(sync.status(), SaveStatus::Pending);
-        assert_eq!(sync.next_step(false), Some(SyncStep::Create { revision: 1 }));
+        assert_eq!(
+            sync.next_step(false),
+            Some(SyncStep::Create { revision: 1 })
+        );
         assert_eq!(sync.status(), SaveStatus::Saving);
 
         sync.save_succeeded(1, ids("d1"));
@@ -220,7 +231,10 @@ mod tests {
         sync.edit();
         assert_eq!(
             sync.next_step(false),
-            Some(SyncStep::Update { ids: ids("d1"), revision: 2 })
+            Some(SyncStep::Update {
+                ids: ids("d1"),
+                revision: 2
+            })
         );
     }
 
@@ -228,16 +242,25 @@ mod tests {
     fn only_one_request_is_in_flight_so_create_is_never_duplicated() {
         let mut sync = DraftSync::new(None);
         sync.edit();
-        assert!(matches!(sync.next_step(false), Some(SyncStep::Create { .. })));
+        assert!(matches!(
+            sync.next_step(false),
+            Some(SyncStep::Create { .. })
+        ));
         sync.edit(); // typed more while the create is in the air
-        assert!(sync.next_step(false).is_none(), "must wait for the create to finish");
+        assert!(
+            sync.next_step(false).is_none(),
+            "must wait for the create to finish"
+        );
         assert!(!sync.is_settled());
 
         sync.save_succeeded(1, ids("d1"));
         assert!(sync.is_dirty(), "revision 2 is not on the server yet");
         assert_eq!(
             sync.next_step(false),
-            Some(SyncStep::Update { ids: ids("d1"), revision: 2 })
+            Some(SyncStep::Update {
+                ids: ids("d1"),
+                revision: 2
+            })
         );
         sync.save_succeeded(2, ids("d1"));
         assert!(sync.is_settled());
@@ -251,7 +274,10 @@ mod tests {
         sync.save_failed();
         assert_eq!(sync.status(), SaveStatus::Failed);
         assert!(sync.is_dirty());
-        assert_eq!(sync.next_step(false), Some(SyncStep::Create { revision: 1 }));
+        assert_eq!(
+            sync.next_step(false),
+            Some(SyncStep::Create { revision: 1 })
+        );
         assert_eq!(sync.status(), SaveStatus::Saving);
     }
 
@@ -266,7 +292,10 @@ mod tests {
         let mut existing = DraftSync::new(Some(ids("d9")));
         assert!(existing.is_settled(), "an opened draft starts clean");
         existing.edit();
-        assert!(matches!(existing.next_step(true), Some(SyncStep::Update { .. })));
+        assert!(matches!(
+            existing.next_step(true),
+            Some(SyncStep::Update { .. })
+        ));
     }
 
     #[test]
@@ -274,12 +303,20 @@ mod tests {
         let mut sync = DraftSync::new(Some(ids("d1")));
         sync.edit();
         sync.request_delete();
-        assert_eq!(sync.next_step(false), Some(SyncStep::Delete { draft_id: "d1".into() }));
+        assert_eq!(
+            sync.next_step(false),
+            Some(SyncStep::Delete {
+                draft_id: "d1".into()
+            })
+        );
         assert!(sync.next_step(false).is_none());
         sync.delete_succeeded();
         assert!(sync.is_settled());
         sync.edit();
-        assert!(sync.next_step(false).is_none(), "no resurrection after discard");
+        assert!(
+            sync.next_step(false).is_none(),
+            "no resurrection after discard"
+        );
         assert!(!sync.is_dirty());
     }
 
@@ -287,11 +324,19 @@ mod tests {
     fn discard_during_a_create_waits_for_the_id_then_deletes() {
         let mut sync = DraftSync::new(None);
         sync.edit();
-        assert!(matches!(sync.next_step(false), Some(SyncStep::Create { .. })));
+        assert!(matches!(
+            sync.next_step(false),
+            Some(SyncStep::Create { .. })
+        ));
         sync.request_delete();
         assert!(sync.next_step(false).is_none());
         sync.save_succeeded(1, ids("late"));
-        assert_eq!(sync.next_step(false), Some(SyncStep::Delete { draft_id: "late".into() }));
+        assert_eq!(
+            sync.next_step(false),
+            Some(SyncStep::Delete {
+                draft_id: "late".into()
+            })
+        );
         sync.delete_succeeded();
         assert!(sync.is_settled());
     }
@@ -313,7 +358,12 @@ mod tests {
         sync.next_step(false);
         sync.delete_failed(ids("d1"));
         assert_eq!(sync.status(), SaveStatus::Failed);
-        assert_eq!(sync.next_step(false), Some(SyncStep::Delete { draft_id: "d1".into() }));
+        assert_eq!(
+            sync.next_step(false),
+            Some(SyncStep::Delete {
+                draft_id: "d1".into()
+            })
+        );
     }
 
     #[test]

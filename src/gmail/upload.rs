@@ -18,7 +18,9 @@ pub const RFC822: &str = "message/rfc822";
 pub fn multipart_related(metadata: &Value, rfc822: &[u8], boundary: &str) -> Vec<u8> {
     let metadata = metadata.to_string();
     let mut out = Vec::with_capacity(rfc822.len() + metadata.len() + 256);
-    out.extend_from_slice(format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n").as_bytes());
+    out.extend_from_slice(
+        format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n").as_bytes(),
+    );
     out.extend_from_slice(metadata.as_bytes());
     out.extend_from_slice(format!("\r\n--{boundary}\r\nContent-Type: {RFC822}\r\n\r\n").as_bytes());
     out.extend_from_slice(rfc822);

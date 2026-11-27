@@ -35,7 +35,11 @@ fn ids_of(resource: DraftResource, fallback_thread: Option<&str>) -> ServerIds {
 
 impl GmailClient {
     /// `drafts.create` via upload. `thread_id` makes the draft part of an existing thread.
-    pub async fn create_draft(&self, rfc822: Vec<u8>, thread_id: Option<&str>) -> Result<ServerIds> {
+    pub async fn create_draft(
+        &self,
+        rfc822: Vec<u8>,
+        thread_id: Option<&str>,
+    ) -> Result<ServerIds> {
         if let Some(thread) = thread_id {
             require_valid_id(thread)?;
         }
@@ -170,7 +174,11 @@ impl GmailClient {
 }
 
 /// First draft of `thread_id`, preferring one whose message id is in `draft_message_ids`.
-fn pick_draft(list: &DraftList, thread_id: &str, draft_message_ids: &[String]) -> Option<ServerIds> {
+fn pick_draft(
+    list: &DraftList,
+    thread_id: &str,
+    draft_message_ids: &[String],
+) -> Option<ServerIds> {
     let in_thread = |d: &&DraftResource| {
         d.message.as_ref().and_then(|m| m.thread_id.as_deref()) == Some(thread_id)
     };
@@ -207,7 +215,10 @@ mod tests {
         let l = list();
         assert_eq!(pick_draft(&l, "tA", &[]).unwrap().draft_id, "d1");
         assert_eq!(pick_draft(&l, "tB", &[]).unwrap().draft_id, "d2");
-        assert_eq!(pick_draft(&l, "tB", &["m3".to_owned()]).unwrap().draft_id, "d3");
+        assert_eq!(
+            pick_draft(&l, "tB", &["m3".to_owned()]).unwrap().draft_id,
+            "d3"
+        );
         assert!(pick_draft(&l, "tZ", &[]).is_none());
     }
 
@@ -215,6 +226,12 @@ mod tests {
     fn draft_resources_parse_with_missing_fields() {
         let r: DraftResource = serde_json::from_str(r#"{"id":"d"}"#).unwrap();
         let ids = ids_of(r, Some("t"));
-        assert_eq!(ids, ServerIds { draft_id: "d".into(), thread_id: Some("t".into()) });
+        assert_eq!(
+            ids,
+            ServerIds {
+                draft_id: "d".into(),
+                thread_id: Some("t".into())
+            }
+        );
     }
 }

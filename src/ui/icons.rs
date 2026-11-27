@@ -382,7 +382,10 @@ fn override_file(name: &str) -> Option<&'static Path> {
 fn lookup<'a>(files: &'a HashMap<String, PathBuf>, name: &str) -> Option<&'a Path> {
     files
         .get(name)
-        .or_else(|| name.strip_suffix("-symbolic").and_then(|plain| files.get(plain)))
+        .or_else(|| {
+            name.strip_suffix("-symbolic")
+                .and_then(|plain| files.get(plain))
+        })
         .map(PathBuf::as_path)
 }
 
@@ -520,7 +523,10 @@ mod tests {
             Some(Path::new("/icons/starred-symbolic.svg"))
         );
         assert_eq!(lookup(&files, "alarm-symbolic"), None);
-        assert_eq!(lookup(&files, "starred"), Some(Path::new("/icons/starred.svg")));
+        assert_eq!(
+            lookup(&files, "starred"),
+            Some(Path::new("/icons/starred.svg"))
+        );
     }
 
     #[test]

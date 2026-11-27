@@ -76,7 +76,10 @@ pub fn custom_time(
 
 /// "Today 6:00 PM", "Tomorrow 8:00 AM", "Sat 8:00 AM", "Dec 7, 8:00 AM", "Dec 7, 2027, 8:00 AM".
 pub fn describe_wake(at: DateTime<Local>, now: DateTime<Local>) -> String {
-    let days = at.date_naive().signed_duration_since(now.date_naive()).num_days();
+    let days = at
+        .date_naive()
+        .signed_duration_since(now.date_naive())
+        .num_days();
     match days {
         0 => at.format("Today %-I:%M %p").to_string(),
         1 => at.format("Tomorrow %-I:%M %p").to_string(),
@@ -107,7 +110,9 @@ pub struct SnoozeStore {
 fn plausible_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 impl SnoozeStore {
@@ -132,13 +137,20 @@ impl SnoozeStore {
 
     /// `(thread id, wake time)` pairs, soonest first.
     pub fn pairs(&self) -> Vec<(String, i64)> {
-        let mut pairs: Vec<_> = self.entries.iter().map(|e| (e.thread_id.clone(), e.wake_at)).collect();
+        let mut pairs: Vec<_> = self
+            .entries
+            .iter()
+            .map(|e| (e.thread_id.clone(), e.wake_at))
+            .collect();
         pairs.sort_by_key(|(_, at)| *at);
         pairs
     }
 
     pub fn wake_time(&self, thread_id: &str) -> Option<i64> {
-        self.entries.iter().find(|e| e.thread_id == thread_id).map(|e| e.wake_at)
+        self.entries
+            .iter()
+            .find(|e| e.thread_id == thread_id)
+            .map(|e| e.wake_at)
     }
 
     /// Snoozes (or re-snoozes) a conversation. Returns `false` for an unusable id.
@@ -207,7 +219,10 @@ mod tests {
     #[test]
     fn midweek_morning_offers_all_four() {
         let now = at(2026, 11, 25, 9, 0); // Wednesday
-        assert_eq!(labels(now), ["Later today", "Tomorrow", "This weekend", "Next week"]);
+        assert_eq!(
+            labels(now),
+            ["Later today", "Tomorrow", "This weekend", "Next week"]
+        );
         let times: Vec<_> = presets(now).into_iter().map(|(_, t)| t).collect();
         assert_eq!(times[0], at(2026, 11, 25, 18, 0));
         assert_eq!(times[1], at(2026, 11, 26, 8, 0));
@@ -244,7 +259,10 @@ mod tests {
     #[test]
     fn custom_times_are_validated() {
         let now = at(2026, 11, 25, 12, 0);
-        assert_eq!(custom_time(2026, 11, 26, 9, 30, now).unwrap(), at(2026, 11, 26, 9, 30));
+        assert_eq!(
+            custom_time(2026, 11, 26, 9, 30, now).unwrap(),
+            at(2026, 11, 26, 9, 30)
+        );
         assert!(custom_time(2026, 11, 25, 12, 0, now).is_err());
         assert!(custom_time(2026, 11, 24, 12, 0, now).is_err());
         assert!(custom_time(2026, 2, 30, 12, 0, now).is_err());
@@ -255,10 +273,16 @@ mod tests {
     fn wake_times_read_naturally() {
         let now = at(2026, 11, 25, 9, 0);
         assert_eq!(describe_wake(at(2026, 11, 25, 18, 0), now), "Today 6:00 PM");
-        assert_eq!(describe_wake(at(2026, 11, 26, 8, 0), now), "Tomorrow 8:00 AM");
+        assert_eq!(
+            describe_wake(at(2026, 11, 26, 8, 0), now),
+            "Tomorrow 8:00 AM"
+        );
         assert_eq!(describe_wake(at(2026, 11, 28, 8, 0), now), "Sat 8:00 AM");
         assert_eq!(describe_wake(at(2026, 12, 7, 8, 0), now), "Dec 7, 8:00 AM");
-        assert_eq!(describe_wake(at(2027, 1, 4, 8, 0), now), "Jan 4, 2027, 8:00 AM");
+        assert_eq!(
+            describe_wake(at(2027, 1, 4, 8, 0), now),
+            "Jan 4, 2027, 8:00 AM"
+        );
     }
 
     #[test]
@@ -286,7 +310,11 @@ mod tests {
             {"thread_id":"ok1","wake_at":60},
             {"thread_id":"ok2","wake_at":10}]}"#;
         let store = SnoozeStore::from_json(json).unwrap();
-        let ids: Vec<_> = store.entries().iter().map(|e| e.thread_id.as_str()).collect();
+        let ids: Vec<_> = store
+            .entries()
+            .iter()
+            .map(|e| e.thread_id.as_str())
+            .collect();
         assert_eq!(ids, ["ok2", "ok1"]);
         assert!(SnoozeStore::from_json("not json").is_err());
         let round = SnoozeStore::from_json(&store.to_json().unwrap()).unwrap();

@@ -26,7 +26,10 @@ pub fn new_message_id(sender_email: Option<&str>) -> String {
         .and_then(|email| email.rsplit_once('@'))
         .map(|(_, domain)| domain)
         .filter(|domain| {
-            !domain.is_empty() && domain.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+            !domain.is_empty()
+                && domain
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
         })
         .unwrap_or("gmail-native.local");
     format!("{token:032x}@{domain}")
@@ -43,7 +46,10 @@ pub fn is_safe_message_id(id: &str) -> bool {
 }
 
 fn to_mb(address: &Address) -> MbAddress<'static> {
-    MbAddress::new_address(address.name.clone().filter(|n| !n.trim().is_empty()), address.email.clone())
+    MbAddress::new_address(
+        address.name.clone().filter(|n| !n.trim().is_empty()),
+        address.email.clone(),
+    )
 }
 
 fn to_mb_list(list: &[Address]) -> MbAddress<'static> {
@@ -55,10 +61,16 @@ pub fn build_message(draft: &Draft, message_id: &str) -> Result<Vec<u8>, DraftEr
     build_message_with_limit(draft, message_id, MAX_ENCODED_BYTES)
 }
 
-pub fn build_message_with_limit(draft: &Draft, message_id: &str, limit: usize) -> Result<Vec<u8>, DraftError> {
+pub fn build_message_with_limit(
+    draft: &Draft,
+    message_id: &str,
+    limit: usize,
+) -> Result<Vec<u8>, DraftError> {
     draft.validate()?;
     if !is_safe_message_id(message_id) {
-        return Err(DraftError::HeaderInjection(crate::models::draft::Field::Subject));
+        return Err(DraftError::HeaderInjection(
+            crate::models::draft::Field::Subject,
+        ));
     }
 
     let mut builder = MessageBuilder::new().message_id(message_id.to_owned());
@@ -78,7 +90,11 @@ pub fn build_message_with_limit(draft: &Draft, message_id: &str, limit: usize) -
     builder = builder.subject(draft.subject.clone());
 
     if let Some(reply) = &draft.reply {
-        if let Some(parent) = reply.in_reply_to.as_deref().filter(|id| is_safe_message_id(id)) {
+        if let Some(parent) = reply
+            .in_reply_to
+            .as_deref()
+            .filter(|id| is_safe_message_id(id))
+        {
             builder = builder.in_reply_to(parent.to_owned());
         }
         let references: Vec<String> = reply
@@ -94,15 +110,23 @@ pub fn build_message_with_limit(draft: &Draft, message_id: &str, limit: usize) -
 
     builder = builder.text_body(draft.body.clone());
     for attachment in &draft.attachments {
-        let content_type = if attachment.mime_type.contains('/') && !attachment.mime_type.contains(char::is_whitespace) {
+        let content_type = if attachment.mime_type.contains('/')
+            && !attachment.mime_type.contains(char::is_whitespace)
+        {
             attachment.mime_type.clone()
         } else {
             "application/octet-stream".to_owned()
         };
-        builder = builder.attachment(content_type, attachment.filename.clone(), attachment.data.as_slice());
+        builder = builder.attachment(
+            content_type,
+            attachment.filename.clone(),
+            attachment.data.as_slice(),
+        );
     }
 
-    let bytes = builder.write_to_vec().map_err(|_| DraftError::MessageTooLarge)?;
+    let bytes = builder
+        .write_to_vec()
+        .map_err(|_| DraftError::MessageTooLarge)?;
     if bytes.len() > limit {
         return Err(DraftError::MessageTooLarge);
     }
@@ -124,10 +148,16 @@ mod tests {
     fn sample() -> Draft {
         Draft {
             from: Some(addr("Me Myself <me@example.com>")),
-            to: vec![addr("\"Doe, J\" <j@example.org>"), addr("plain@example.net")],
+            to: vec![
+                addr("\"Doe, J\" <j@example.org>"),
+                addr("plain@example.net"),
+            ],
             cc: vec![addr("Zoë Müller <zoe@example.de>")],
             bcc: vec![addr("hidden@example.io")],
-            subject: "Grüße — 日本語 subject with a very long tail ".repeat(3).trim().to_owned(),
+            subject: "Grüße — 日本語 subject with a very long tail "
+                .repeat(3)
+                .trim()
+                .to_owned(),
             body: "Hello wörld\r\nsecond line\n\n-- \nSig\n".to_owned(),
             attachments: vec![Attachment {
                 id: 1,
@@ -138,7 +168,10 @@ mod tests {
             reply: Some(ReplyContext {
                 thread_id: "thr".to_owned(),
                 in_reply_to: Some("p2@mail.example.org".to_owned()),
-                references: vec!["p1@mail.example.org".to_owned(), "p2@mail.example.org".to_owned()],
+                references: vec![
+                    "p1@mail.example.org".to_owned(),
+                    "p2@mail.example.org".to_owned(),
+                ],
             }),
             lossy_html: false,
         }
@@ -151,7 +184,11 @@ mod tests {
         assert!(new_message_id(Some("a@we ird\r\n")).ends_with("@gmail-native.local"));
         assert!(new_message_id(None).ends_with("@gmail-native.local"));
         assert_ne!(new_message_id(None), new_message_id(None));
-        assert!(!is_safe_message_id("a b@c") && !is_safe_message_id("<a@b>") && !is_safe_message_id("a@b\r\n"));
+        assert!(
+            !is_safe_message_id("a b@c")
+                && !is_safe_message_id("<a@b>")
+                && !is_safe_message_id("a@b\r\n")
+        );
     }
 
     /// Build with mail-builder, parse back with mail-parser, compare.
@@ -162,8 +199,13 @@ mod tests {
         let text = String::from_utf8_lossy(&raw);
         assert!(text.contains("Message-ID: <fixed-id@example.com>"));
         assert!(text.contains("In-Reply-To: <p2@mail.example.org>"));
-        assert!(text.lines().any(|l| l.starts_with("References: <p1@mail.example.org>")));
-        assert!(text.contains("Bcc:"), "Bcc must reach Gmail so it can deliver to them");
+        assert!(text
+            .lines()
+            .any(|l| l.starts_with("References: <p1@mail.example.org>")));
+        assert!(
+            text.contains("Bcc:"),
+            "Bcc must reach Gmail so it can deliver to them"
+        );
 
         let back = parse_draft(&raw, Some("thr")).expect("parses");
         assert_eq!(back.from, draft.from);
@@ -171,7 +213,10 @@ mod tests {
         assert_eq!(back.cc, draft.cc);
         assert_eq!(back.bcc, draft.bcc);
         assert_eq!(back.subject, draft.subject);
-        assert_eq!(back.body.replace("\r\n", "\n"), draft.body.replace("\r\n", "\n").trim_end());
+        assert_eq!(
+            back.body.replace("\r\n", "\n"),
+            draft.body.replace("\r\n", "\n").trim_end()
+        );
         assert_eq!(back.attachments.len(), 1);
         assert_eq!(back.attachments[0].filename, "résumé final.pdf");
         assert_eq!(back.attachments[0].mime_type, "application/pdf");
@@ -203,8 +248,14 @@ mod tests {
         );
 
         let mut d = sample();
-        d.to = vec![Address { name: Some("X\r\nBcc: evil@example.org".into()), email: "a@b.co".into() }];
-        assert!(matches!(build_message(&d, "m@example.com"), Err(DraftError::HeaderInjection(Field::To))));
+        d.to = vec![Address {
+            name: Some("X\r\nBcc: evil@example.org".into()),
+            email: "a@b.co".into(),
+        }];
+        assert!(matches!(
+            build_message(&d, "m@example.com"),
+            Err(DraftError::HeaderInjection(Field::To))
+        ));
 
         let mut d = sample();
         d.attachments[0].filename = "a\r\nContent-Type: x".to_owned();
@@ -215,7 +266,10 @@ mod tests {
 
         // Names with specials survive intact instead of being parsed as extra recipients.
         let mut d = Draft::default();
-        d.to = vec![Address { name: Some("Eve <evil@example.org>, Mallory".into()), email: "eve@example.com".into() }];
+        d.to = vec![Address {
+            name: Some("Eve <evil@example.org>, Mallory".into()),
+            email: "eve@example.com".into(),
+        }];
         let raw = build_message(&d, "m@example.com").unwrap();
         let back = parse_draft(&raw, None).unwrap();
         assert_eq!(back.to.len(), 1);

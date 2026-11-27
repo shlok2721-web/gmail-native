@@ -66,7 +66,10 @@ impl SimpleComponent for SignIn {
             let _ = sender.output(SignInOutput::SignInRequested);
         });
 
-        let page = adw::StatusPage::builder().vexpand(true).child(&button).build();
+        let page = adw::StatusPage::builder()
+            .vexpand(true)
+            .child(&button)
+            .build();
         page.set_icon_name(Some(Icon::Inbox.name()));
         root.set_content(Some(&page));
 

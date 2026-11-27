@@ -77,7 +77,8 @@ mod tests {
     use crate::models::message::Address;
 
     fn temp_path(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("gmail-native-test-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("gmail-native-test-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir.join("contacts.json")
     }
@@ -88,7 +89,10 @@ mod tests {
         let mut c = Contacts::new("me@example.com");
         c.observe(&Address::parse("Ann <ann@example.org>").unwrap(), &[], 1);
         save(&path, &c).unwrap();
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert_eq!(load(&path, "ME@example.com"), c);
         delete(&path);
         assert!(!path.exists());
@@ -102,7 +106,10 @@ mod tests {
         let mut store = SnoozeStore::new("me@example.com");
         store.snooze("abc123", 1_800_000_000);
         save_snoozes(&path, &store).unwrap();
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert_eq!(load_snoozes(&path, "ME@example.com"), store);
         assert!(load_snoozes(&path, "other@example.com").is_empty());
         fs::write(&path, "garbage").unwrap();

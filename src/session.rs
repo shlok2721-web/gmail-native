@@ -61,7 +61,9 @@ pub async fn sign_in(oauth: OAuthClient, open_url: impl FnOnce(&str) + Send) -> 
 
 /// Silent start-up path: reuse the refresh token stored in the keyring.
 pub async fn restore(oauth: OAuthClient, email: &str) -> Result<Session> {
-    let refresh_token = token_store::load(email).await?.ok_or(AppError::NotSignedIn)?;
+    let refresh_token = token_store::load(email)
+        .await?
+        .ok_or(AppError::NotSignedIn)?;
     let client = GmailClient::new(build_http_client()?, oauth, refresh_token, None);
 
     match client.get_profile().await {

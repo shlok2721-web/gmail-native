@@ -14,8 +14,8 @@ use relm4::{adw, gtk};
 use crate::config::{ColorSchemePref, Config, Density, ReadingPane, UNDO_DELAYS};
 use crate::models::label::{validate_label_name, Category, Label, LabelId};
 use crate::models::notify::{NotifyContent, NotifyScope, NotifySettings};
-use crate::ui::icons::Icon;
 use crate::ui::icon_button;
+use crate::ui::icons::Icon;
 
 pub struct SettingsWindow {
     labels: Vec<Label>,
@@ -200,7 +200,8 @@ impl SimpleComponent for SettingsWindow {
         let sending = adw::PreferencesGroup::new();
         sending.set_title("Sending");
         let delays: Vec<(String, u32)> = UNDO_DELAYS.iter().map(|s| (undo_label(*s), *s)).collect();
-        let delay_choices: Vec<(&str, u32)> = delays.iter().map(|(n, s)| (n.as_str(), *s)).collect();
+        let delay_choices: Vec<(&str, u32)> =
+            delays.iter().map(|(n, s)| (n.as_str(), *s)).collect();
         sending.add(&combo_row(
             "Undo send",
             Some("How long a message waits before it is really sent."),
@@ -329,7 +330,9 @@ impl SimpleComponent for SettingsWindow {
         rebuild_labels(&mut widgets, &init.labels);
 
         ComponentParts {
-            model: SettingsWindow { labels: init.labels },
+            model: SettingsWindow {
+                labels: init.labels,
+            },
             widgets,
         }
     }
@@ -366,13 +369,21 @@ fn rebuild_labels(widgets: &mut SettingsWidgets, labels: &[Label]) {
         let rename = icon_button(Icon::Draft, "Rename");
         rename.set_valign(gtk::Align::Center);
         {
-            let (window, sender, label) = (widgets.window.clone(), widgets.sender.clone(), label.clone());
+            let (window, sender, label) = (
+                widgets.window.clone(),
+                widgets.sender.clone(),
+                label.clone(),
+            );
             rename.connect_clicked(move |_| ask_new_name(&window, &sender, &label));
         }
         let delete = icon_button(Icon::Trash, "Delete label");
         delete.set_valign(gtk::Align::Center);
         {
-            let (window, sender, label) = (widgets.window.clone(), widgets.sender.clone(), label.clone());
+            let (window, sender, label) = (
+                widgets.window.clone(),
+                widgets.sender.clone(),
+                label.clone(),
+            );
             delete.connect_clicked(move |_| confirm_delete(&window, &sender, &label));
         }
         row.add_suffix(&rename);
@@ -382,7 +393,11 @@ fn rebuild_labels(widgets: &mut SettingsWidgets, labels: &[Label]) {
     }
 }
 
-fn ask_new_name(window: &adw::PreferencesWindow, sender: &ComponentSender<SettingsWindow>, label: &Label) {
+fn ask_new_name(
+    window: &adw::PreferencesWindow,
+    sender: &ComponentSender<SettingsWindow>,
+    label: &Label,
+) {
     let entry = gtk::Entry::new();
     entry.set_text(&label.name);
     entry.set_activates_default(true);
@@ -399,13 +414,20 @@ fn ask_new_name(window: &adw::PreferencesWindow, sender: &ComponentSender<Settin
             return;
         }
         if let Ok(name) = validate_label_name(&entry.text()) {
-            let _ = sender.output(SettingsOutput::RenameLabel { id: id.clone(), name });
+            let _ = sender.output(SettingsOutput::RenameLabel {
+                id: id.clone(),
+                name,
+            });
         }
     });
     dialog.present();
 }
 
-fn confirm_delete(window: &adw::PreferencesWindow, sender: &ComponentSender<SettingsWindow>, label: &Label) {
+fn confirm_delete(
+    window: &adw::PreferencesWindow,
+    sender: &ComponentSender<SettingsWindow>,
+    label: &Label,
+) {
     let heading = format!("Delete “{}”?", label.name);
     let dialog = adw::MessageDialog::new(
         Some(window),

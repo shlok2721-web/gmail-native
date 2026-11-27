@@ -14,8 +14,8 @@ use super::client::{gather_bounded, require_valid_id, BoxFuture, GmailClient};
 use super::models::{decode_entities, MessageResource, ThreadList, ThreadResource};
 use crate::errors::{AppError, Result};
 use crate::models::label::{Category, LabelId, Mailbox, SystemLabel};
-use crate::models::notify::NotifyScope;
 use crate::models::message::{parse_message_ids, Address, Conversation, MessageMeta};
+use crate::models::notify::NotifyScope;
 use crate::models::thread::{ThreadId, ThreadPage, ThreadSummary};
 
 pub const PAGE_SIZE: u32 = 50;
@@ -117,7 +117,10 @@ impl GmailClient {
         let ids: Vec<String> = list.threads.into_iter().map(|thread| thread.id).collect();
         let (threads, seen) = self.fetch_summaries(ids, me).await?;
 
-        let total = list.result_size_estimate.unwrap_or(0).max(threads.len() as u32);
+        let total = list
+            .result_size_estimate
+            .unwrap_or(0)
+            .max(threads.len() as u32);
         Ok(ThreadPage {
             threads,
             start: 0,
@@ -147,7 +150,11 @@ impl GmailClient {
         let mut threads = Vec::new();
         let mut seen: Vec<Address> = Vec::new();
         let mut first_error: Option<AppError> = None;
-        for outcome in gather_bounded(DETAIL_CONCURRENCY, tasks).await.into_iter().flatten() {
+        for outcome in gather_bounded(DETAIL_CONCURRENCY, tasks)
+            .await
+            .into_iter()
+            .flatten()
+        {
             match outcome {
                 Ok(resource) => {
                     seen.extend(addresses_in(&resource));
@@ -192,7 +199,10 @@ impl GmailClient {
             Err(error) => return Err(error),
         };
         for thread in &mut threads {
-            let wake = local.iter().find(|(id, _)| id == thread.id.as_str()).map(|(_, at)| *at);
+            let wake = local
+                .iter()
+                .find(|(id, _)| id == thread.id.as_str())
+                .map(|(_, at)| *at);
             thread.snoozed_until = wake.and_then(|at| DateTime::<Utc>::from_timestamp(at, 0));
         }
         match remote_result {
@@ -210,7 +220,11 @@ impl GmailClient {
             Err(_) => {}
         }
         threads.sort_by_key(|t| {
-            (t.snoozed_until.is_none(), t.snoozed_until, std::cmp::Reverse(t.last_message_at))
+            (
+                t.snoozed_until.is_none(),
+                t.snoozed_until,
+                std::cmp::Reverse(t.last_message_at),
+            )
         });
 
         let total = threads.len() as u32;
@@ -301,7 +315,12 @@ pub fn summarize(thread: &ThreadResource, me: &str) -> Option<ThreadSummary> {
             }
         }
     }
-    let has = |name: &str| thread.messages.iter().any(|m| m.label_ids.iter().any(|l| l == name));
+    let has = |name: &str| {
+        thread
+            .messages
+            .iter()
+            .any(|m| m.label_ids.iter().any(|l| l == name))
+    };
 
     Some(ThreadSummary {
         id: ThreadId::new(thread.id.as_str()),
@@ -341,10 +360,21 @@ pub fn conversation_from(thread: &ThreadResource, _me: &str) -> Conversation {
             from: m.header("From").and_then(Address::parse),
             to: m.header("To").map(Address::parse_list).unwrap_or_default(),
             cc: m.header("Cc").map(Address::parse_list).unwrap_or_default(),
-            reply_to: m.header("Reply-To").map(Address::parse_list).unwrap_or_default(),
-            subject: m.header("Subject").map(|s| s.trim().to_owned()).unwrap_or_default(),
-            message_id: m.header("Message-ID").and_then(|v| parse_message_ids(v).into_iter().next()),
-            references: m.header("References").map(parse_message_ids).unwrap_or_default(),
+            reply_to: m
+                .header("Reply-To")
+                .map(Address::parse_list)
+                .unwrap_or_default(),
+            subject: m
+                .header("Subject")
+                .map(|s| s.trim().to_owned())
+                .unwrap_or_default(),
+            message_id: m
+                .header("Message-ID")
+                .and_then(|v| parse_message_ids(v).into_iter().next()),
+            references: m
+                .header("References")
+                .map(parse_message_ids)
+                .unwrap_or_default(),
             sent_at: sent_at(m),
             snippet: clean_snippet(m),
             unread: m.label_ids.iter().any(|l| l == "UNREAD"),
@@ -427,7 +457,10 @@ mod tests {
     #[test]
     fn notification_query_matches_the_scope() {
         let primary = ThreadQuery::unread_inbox(NotifyScope::Primary);
-        assert_eq!(primary.label_ids, vec!["INBOX", "UNREAD", "CATEGORY_PERSONAL"]);
+        assert_eq!(
+            primary.label_ids,
+            vec!["INBOX", "UNREAD", "CATEGORY_PERSONAL"]
+        );
         let all = ThreadQuery::unread_inbox(NotifyScope::Inbox);
         assert_eq!(all.label_ids, vec!["INBOX", "UNREAD"]);
         assert!(all.max_results <= 5);
@@ -447,6 +480,9 @@ mod tests {
         assert!(ThreadQuery::for_view(&trash, None, None).include_spam_trash);
 
         let snoozed = Mailbox::System(SystemLabel::Snoozed);
-        assert_eq!(ThreadQuery::for_view(&snoozed, None, None).q.as_deref(), Some("in:snoozed"));
+        assert_eq!(
+            ThreadQuery::for_view(&snoozed, None, None).q.as_deref(),
+            Some("in:snoozed")
+        );
     }
 }

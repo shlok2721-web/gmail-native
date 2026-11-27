@@ -72,7 +72,12 @@ impl Address {
         }
         match &self.name {
             Some(name) if !name.is_empty() => name.clone(),
-            _ => self.email.split('@').next().unwrap_or(&self.email).to_owned(),
+            _ => self
+                .email
+                .split('@')
+                .next()
+                .unwrap_or(&self.email)
+                .to_owned(),
         }
     }
 }
@@ -171,8 +176,17 @@ mod tests {
     #[test]
     fn display_names() {
         let me = "me@example.com";
-        assert_eq!(Address::parse("ME@example.com").unwrap().display_name(me), "me");
-        assert_eq!(Address::parse("Bob <b@y.org>").unwrap().display_name(me), "Bob");
-        assert_eq!(Address::parse("carol@y.org").unwrap().display_name(me), "carol");
+        assert_eq!(
+            Address::parse("ME@example.com").unwrap().display_name(me),
+            "me"
+        );
+        assert_eq!(
+            Address::parse("Bob <b@y.org>").unwrap().display_name(me),
+            "Bob"
+        );
+        assert_eq!(
+            Address::parse("carol@y.org").unwrap().display_name(me),
+            "carol"
+        );
     }
 }

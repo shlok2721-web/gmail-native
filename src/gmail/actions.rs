@@ -34,12 +34,21 @@ pub enum WakeOutcome {
 
 impl GmailClient {
     /// `threads.modify` with explicit label ids.
-    pub async fn modify_thread_labels(&self, id: &ThreadId, add: &[&str], remove: &[&str]) -> Result<()> {
+    pub async fn modify_thread_labels(
+        &self,
+        id: &ThreadId,
+        add: &[&str],
+        remove: &[&str],
+    ) -> Result<()> {
         let id = id.as_str();
         require_valid_id(id)?;
         let body = json!({ "addLabelIds": add, "removeLabelIds": remove });
         let _: IgnoredAny = self
-            .post(&format!("/users/me/threads/{id}/modify"), &[("fields", "id")], Some(&body))
+            .post(
+                &format!("/users/me/threads/{id}/modify"),
+                &[("fields", "id")],
+                Some(&body),
+            )
             .await?;
         Ok(())
     }
@@ -47,7 +56,9 @@ impl GmailClient {
     /// `threads.modify` / `threads.trash` / `threads.untrash` for one thread.
     pub async fn apply_action(&self, id: &ThreadId, action: ThreadAction) -> Result<()> {
         match action.request() {
-            ActionRequest::Modify { add, remove } => self.modify_thread_labels(id, add, remove).await,
+            ActionRequest::Modify { add, remove } => {
+                self.modify_thread_labels(id, add, remove).await
+            }
             ActionRequest::Trash => self.thread_verb(id, "trash").await,
             ActionRequest::Untrash => self.thread_verb(id, "untrash").await,
         }
@@ -57,7 +68,11 @@ impl GmailClient {
         let id = id.as_str();
         require_valid_id(id)?;
         let _: IgnoredAny = self
-            .post(&format!("/users/me/threads/{id}/{verb}"), &[("fields", "id")], None)
+            .post(
+                &format!("/users/me/threads/{id}/{verb}"),
+                &[("fields", "id")],
+                None,
+            )
             .await?;
         Ok(())
     }
@@ -92,7 +107,11 @@ impl GmailClient {
     }
 
     /// Applies one action to many threads.
-    pub async fn apply_action_to_all(&self, ids: Vec<ThreadId>, action: ThreadAction) -> Result<()> {
+    pub async fn apply_action_to_all(
+        &self,
+        ids: Vec<ThreadId>,
+        action: ThreadAction,
+    ) -> Result<()> {
         self.for_each_thread(ids, move |client, id| {
             Box::pin(async move { client.apply_action(&id, action).await })
         })
@@ -117,7 +136,10 @@ impl GmailClient {
 
     /// Returns a snoozed conversation to the inbox as unread, so it stands out.
     pub async fn wake_thread(&self, id: &ThreadId) -> Result<WakeOutcome> {
-        match self.modify_thread_labels(id, &["INBOX", "UNREAD"], &[]).await {
+        match self
+            .modify_thread_labels(id, &["INBOX", "UNREAD"], &[])
+            .await
+        {
             Ok(()) => Ok(WakeOutcome::Woken),
             Err(AppError::Api { status: 404, .. }) => Ok(WakeOutcome::Gone),
             Err(error) => Err(error),

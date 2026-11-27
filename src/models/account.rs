@@ -90,7 +90,10 @@ mod tests {
 
     #[test]
     fn display_name_is_derived_from_the_address() {
-        assert_eq!(Account::from_email("john.doe@gmail.com").display_name, "John Doe");
+        assert_eq!(
+            Account::from_email("john.doe@gmail.com").display_name,
+            "John Doe"
+        );
         assert_eq!(Account::from_email("alice@gmail.com").display_name, "Alice");
         assert_eq!(Account::from_email("@x.com").display_name, "@x.com");
     }

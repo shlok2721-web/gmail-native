@@ -22,7 +22,10 @@ enum State {
     /// Nothing open (reading pane without a selection).
     Empty,
     Loading,
-    Ready { conversation: Conversation, me: String },
+    Ready {
+        conversation: Conversation,
+        me: String,
+    },
     Error(String),
 }
 
@@ -48,10 +51,16 @@ pub enum ConversationInput {
     OpenSnoozeMenu,
     OpenLabelMenu,
     SetLoading,
-    Show { conversation: Conversation, me: String },
+    Show {
+        conversation: Conversation,
+        me: String,
+    },
     SetError(String),
     /// Plain-text bodies arrived (they load after the headers).
-    SetBodies { thread: String, bodies: Vec<(String, MessageBody)> },
+    SetBodies {
+        thread: String,
+        bodies: Vec<(String, MessageBody)>,
+    },
 }
 
 #[derive(Debug)]
@@ -62,7 +71,10 @@ pub enum ConversationOutput {
     EditLabels(LabelEdit),
     CreateLabel(String),
     /// Reply, reply-all or forward the message with this id.
-    Compose { message_id: String, action: ComposeAction },
+    Compose {
+        message_id: String,
+        action: ComposeAction,
+    },
 }
 
 pub struct ConversationWidgets {
@@ -136,9 +148,11 @@ impl SimpleComponent for ConversationView {
         }
         let label_button = icon_button(Icon::Label, "Label as…");
         {
-            let (sender, labels, thread_labels) = (sender.clone(), labels.clone(), thread_labels.clone());
-            label_button
-                .connect_clicked(move |button| open_labels(button, &labels, &thread_labels, &sender));
+            let (sender, labels, thread_labels) =
+                (sender.clone(), labels.clone(), thread_labels.clone());
+            label_button.connect_clicked(move |button| {
+                open_labels(button, &labels, &thread_labels, &sender)
+            });
         }
         toolbar.append(&snooze_button);
         toolbar.append(&label_button);
@@ -209,7 +223,10 @@ impl SimpleComponent for ConversationView {
             let sender = sender.clone();
             button.connect_clicked(move |_| {
                 if let Some(id) = last.borrow().clone() {
-                    let _ = sender.output(ConversationOutput::Compose { message_id: id, action });
+                    let _ = sender.output(ConversationOutput::Compose {
+                        message_id: id,
+                        action,
+                    });
                 }
             });
             footer.append(&button);
@@ -273,7 +290,12 @@ impl SimpleComponent for ConversationView {
                 return;
             }
             ConversationInput::OpenLabelMenu => {
-                open_labels(&self.label_button, &self.labels, &self.thread_labels, &sender);
+                open_labels(
+                    &self.label_button,
+                    &self.labels,
+                    &self.thread_labels,
+                    &sender,
+                );
                 return;
             }
             ConversationInput::Show { conversation, me } => {
@@ -286,7 +308,9 @@ impl SimpleComponent for ConversationView {
                     // Ignore bodies of a conversation the user has already left.
                     if conversation.id.as_str() == thread {
                         for (id, body) in bodies {
-                            if let Some(message) = conversation.messages.iter_mut().find(|m| m.id == id) {
+                            if let Some(message) =
+                                conversation.messages.iter_mut().find(|m| m.id == id)
+                            {
                                 message.body = Some(body);
                             }
                         }

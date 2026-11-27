@@ -238,8 +238,14 @@ mod tests {
 
     #[test]
     fn decodes_snippet_entities() {
-        assert_eq!(decode_entities("Don&#39;t &amp; won&#x27;t &lt;b&gt;"), "Don't & won't <b>");
+        assert_eq!(
+            decode_entities("Don&#39;t &amp; won&#x27;t &lt;b&gt;"),
+            "Don't & won't <b>"
+        );
         assert_eq!(decode_entities("fish & chips"), "fish & chips");
-        assert_eq!(decode_entities("&unknown; &#xZZ; end&"), "&unknown; &#xZZ; end&");
+        assert_eq!(
+            decode_entities("&unknown; &#xZZ; end&"),
+            "&unknown; &#xZZ; end&"
+        );
     }
 }

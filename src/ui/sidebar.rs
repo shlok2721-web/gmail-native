@@ -5,8 +5,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use relm4::gtk::prelude::*;
 use relm4::gtk;
+use relm4::gtk::prelude::*;
 use relm4::prelude::*;
 
 use crate::models::label::{LabelsSnapshot, Mailbox, SystemLabel};
@@ -99,7 +99,9 @@ impl SimpleComponent for Sidebar {
                     return;
                 }
                 let Some(row) = row else { return };
-                let Ok(index) = usize::try_from(row.index()) else { return };
+                let Ok(index) = usize::try_from(row.index()) else {
+                    return;
+                };
                 let mailbox = match targets.borrow().get(index) {
                     Some(Some(mailbox)) => mailbox.clone(),
                     _ => return,

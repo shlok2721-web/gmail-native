@@ -109,7 +109,11 @@ impl RelmListItem for ThreadRow {
         star.add_css_class("circular");
         star.set_valign(gtk::Align::Center);
         connect_action(&star, &binding, |b| {
-            if b.starred { ThreadAction::Unstar } else { ThreadAction::Star }
+            if b.starred {
+                ThreadAction::Unstar
+            } else {
+                ThreadAction::Star
+            }
         });
 
         let participants = text_label("gm-sender");
@@ -158,7 +162,12 @@ impl RelmListItem for ThreadRow {
                 let (menu_open, actions, date) = (menu_open.clone(), actions.clone(), date.clone());
                 snooze::present_menu(
                     button,
-                    move |until| inbox.emit(InboxInput::Snooze { ids: vec![id.clone()], until }),
+                    move |until| {
+                        inbox.emit(InboxInput::Snooze {
+                            ids: vec![id.clone()],
+                            until,
+                        })
+                    },
                     move || {
                         menu_open.set(false);
                         actions.set_visible(false);
@@ -171,7 +180,11 @@ impl RelmListItem for ThreadRow {
         let read_image = Icon::MarkRead.image();
         read_toggle.set_child(Some(&read_image));
         connect_action(&read_toggle, &binding, |b| {
-            if b.unread { ThreadAction::MarkRead } else { ThreadAction::MarkUnread }
+            if b.unread {
+                ThreadAction::MarkRead
+            } else {
+                ThreadAction::MarkUnread
+            }
         });
 
         actions.append(&archive);
@@ -235,7 +248,9 @@ impl RelmListItem for ThreadRow {
     fn bind(&mut self, widgets: &mut Self::Widgets, root: &mut Self::Root) {
         let thread = &self.thread;
 
-        widgets.participants.set_label(&thread.participants_display());
+        widgets
+            .participants
+            .set_label(&thread.participants_display());
         widgets.subject.set_label(&thread.subject);
         widgets.snippet.set_label(&thread.snippet);
         widgets.date.set_label(&thread.date_display(Local::now()));
@@ -244,7 +259,11 @@ impl RelmListItem for ThreadRow {
         Icon::star(thread.starred).set_on(&widgets.star_image);
         toggle_class(&widgets.star_image, "gm-starred", thread.starred);
 
-        let toggle_action = if thread.unread { ThreadAction::MarkRead } else { ThreadAction::MarkUnread };
+        let toggle_action = if thread.unread {
+            ThreadAction::MarkRead
+        } else {
+            ThreadAction::MarkUnread
+        };
         action_icon(toggle_action).set_on(&widgets.read_image);
         widgets.read_toggle.set_tooltip_text(Some(if thread.unread {
             "Mark as read"

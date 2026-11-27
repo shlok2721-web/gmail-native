@@ -26,13 +26,20 @@ impl GmailClient {
 pub fn identities_from(resources: Vec<SendAsResource>) -> Vec<SendAs> {
     let mut identities: Vec<(bool, SendAs)> = resources
         .into_iter()
-        .filter(|r| r.verification_status.as_deref().map_or(true, |s| s == "accepted"))
+        .filter(|r| {
+            r.verification_status
+                .as_deref()
+                .map_or(true, |s| s == "accepted")
+        })
         .map(|r| {
             (
                 r.is_primary,
                 SendAs {
                     email: r.send_as_email,
-                    display_name: r.display_name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()),
+                    display_name: r
+                        .display_name
+                        .map(|n| n.trim().to_owned())
+                        .filter(|n| !n.is_empty()),
                     signature: r.signature.as_deref().and_then(signature_to_text),
                     is_default: r.is_default,
                 },
@@ -42,7 +49,10 @@ pub fn identities_from(resources: Vec<SendAsResource>) -> Vec<SendAs> {
 
     if !identities.iter().any(|(_, i)| i.is_default) {
         // Fall back to the primary address, else the first one.
-        let index = identities.iter().position(|(primary, _)| *primary).unwrap_or(0);
+        let index = identities
+            .iter()
+            .position(|(primary, _)| *primary)
+            .unwrap_or(0);
         if let Some((_, identity)) = identities.get_mut(index) {
             identity.is_default = true;
         }
@@ -57,7 +67,10 @@ pub fn identities_from(resources: Vec<SendAsResource>) -> Vec<SendAs> {
         }
     }
     identities.sort_by_key(|(_, identity)| !identity.is_default);
-    identities.into_iter().map(|(_, identity)| identity).collect()
+    identities
+        .into_iter()
+        .map(|(_, identity)| identity)
+        .collect()
 }
 
 #[cfg(test)]

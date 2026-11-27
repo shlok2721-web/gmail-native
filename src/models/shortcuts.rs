@@ -42,7 +42,12 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [Section::Navigation, Section::Actions, Section::Compose, Section::GoTo];
+    pub const ALL: [Section; 4] = [
+        Section::Navigation,
+        Section::Actions,
+        Section::Compose,
+        Section::GoTo,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -62,8 +67,18 @@ pub struct Shortcut {
     pub section: Section,
 }
 
-const fn s(keys: &'static str, command: Command, description: &'static str, section: Section) -> Shortcut {
-    Shortcut { keys, command, description, section }
+const fn s(
+    keys: &'static str,
+    command: Command,
+    description: &'static str,
+    section: Section,
+) -> Shortcut {
+    Shortcut {
+        keys,
+        command,
+        description,
+        section,
+    }
 }
 
 use Section::{Actions, Compose as Writing, GoTo as Go, Navigation};
@@ -73,8 +88,18 @@ pub const SHORTCUTS: &[Shortcut] = &[
     s("k", Command::Previous, "Previous conversation", Navigation),
     s("o", Command::Open, "Open conversation", Navigation),
     s("u", Command::Back, "Back to the list", Navigation),
-    s("]", Command::NextPage, "Older conversations (next page)", Navigation),
-    s("[", Command::PreviousPage, "Newer conversations (previous page)", Navigation),
+    s(
+        "]",
+        Command::NextPage,
+        "Older conversations (next page)",
+        Navigation,
+    ),
+    s(
+        "[",
+        Command::PreviousPage,
+        "Newer conversations (previous page)",
+        Navigation,
+    ),
     s("/", Command::Search, "Search mail", Navigation),
     s("?", Command::Help, "Show keyboard shortcuts", Navigation),
     s("x", Command::Select, "Select conversation", Actions),
@@ -83,7 +108,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
     s("#", Command::Trash, "Move to Trash", Actions),
     s("!", Command::ReportSpam, "Report spam", Actions),
     s("I", Command::MarkRead, "Mark as read (Shift+I)", Actions),
-    s("U", Command::MarkUnread, "Mark as unread (Shift+U)", Actions),
+    s(
+        "U",
+        Command::MarkUnread,
+        "Mark as unread (Shift+U)",
+        Actions,
+    ),
     s("b", Command::Snooze, "Snooze", Actions),
     s("l", Command::Label, "Label as…", Actions),
     s("z", Command::UndoLast, "Undo the last action", Actions),
@@ -92,11 +122,31 @@ pub const SHORTCUTS: &[Shortcut] = &[
     s("a", Command::ReplyAll, "Reply all", Writing),
     s("f", Command::Forward, "Forward", Writing),
     s("g i", Command::GoTo(SystemLabel::Inbox), "Go to Inbox", Go),
-    s("g s", Command::GoTo(SystemLabel::Starred), "Go to Starred", Go),
-    s("g b", Command::GoTo(SystemLabel::Snoozed), "Go to Snoozed", Go),
+    s(
+        "g s",
+        Command::GoTo(SystemLabel::Starred),
+        "Go to Starred",
+        Go,
+    ),
+    s(
+        "g b",
+        Command::GoTo(SystemLabel::Snoozed),
+        "Go to Snoozed",
+        Go,
+    ),
     s("g t", Command::GoTo(SystemLabel::Sent), "Go to Sent", Go),
-    s("g d", Command::GoTo(SystemLabel::Drafts), "Go to Drafts", Go),
-    s("g a", Command::GoTo(SystemLabel::AllMail), "Go to All Mail", Go),
+    s(
+        "g d",
+        Command::GoTo(SystemLabel::Drafts),
+        "Go to Drafts",
+        Go,
+    ),
+    s(
+        "g a",
+        Command::GoTo(SystemLabel::AllMail),
+        "Go to All Mail",
+        Go,
+    ),
 ];
 
 impl Shortcut {
@@ -123,7 +173,9 @@ pub fn resolve(pending: Option<char>, key: char) -> Resolution {
             SHORTCUTS
                 .iter()
                 .find(|shortcut| shortcut.keys == sequence)
-                .map_or(Resolution::None, |shortcut| Resolution::Command(shortcut.command))
+                .map_or(Resolution::None, |shortcut| {
+                    Resolution::Command(shortcut.command)
+                })
         }
         None => {
             let single = key.to_string();
@@ -149,7 +201,11 @@ mod tests {
     #[test]
     fn keys_are_unique_and_well_formed() {
         for (i, a) in SHORTCUTS.iter().enumerate() {
-            assert!(a.keys.len() == 1 || (a.keys.len() == 3 && a.keys.as_bytes()[1] == b' '), "{}", a.keys);
+            assert!(
+                a.keys.len() == 1 || (a.keys.len() == 3 && a.keys.as_bytes()[1] == b' '),
+                "{}",
+                a.keys
+            );
             for b in &SHORTCUTS[i + 1..] {
                 assert_ne!(a.keys, b.keys);
             }
@@ -172,8 +228,14 @@ mod tests {
         assert_eq!(resolve(None, 'I'), Resolution::Command(Command::MarkRead));
         assert_eq!(resolve(None, 'i'), Resolution::None);
         assert_eq!(resolve(None, 'g'), Resolution::Pending);
-        assert_eq!(resolve(Some('g'), 'i'), Resolution::Command(Command::GoTo(SystemLabel::Inbox)));
-        assert_eq!(resolve(Some('g'), 'b'), Resolution::Command(Command::GoTo(SystemLabel::Snoozed)));
+        assert_eq!(
+            resolve(Some('g'), 'i'),
+            Resolution::Command(Command::GoTo(SystemLabel::Inbox))
+        );
+        assert_eq!(
+            resolve(Some('g'), 'b'),
+            Resolution::Command(Command::GoTo(SystemLabel::Snoozed))
+        );
         assert_eq!(resolve(Some('g'), 'x'), Resolution::None);
         assert_eq!(resolve(None, 'É'), Resolution::None);
     }
@@ -188,11 +250,21 @@ mod tests {
             SystemLabel::Drafts,
             SystemLabel::AllMail,
         ] {
-            assert!(SHORTCUTS.iter().any(|s| s.command == Command::GoTo(label)), "{label:?}");
+            assert!(
+                SHORTCUTS.iter().any(|s| s.command == Command::GoTo(label)),
+                "{label:?}"
+            );
         }
         for section in Section::ALL {
             assert!(SHORTCUTS.iter().any(|s| s.section == section));
         }
-        assert_eq!(SHORTCUTS.iter().find(|s| s.keys == "g d").unwrap().display_keys(), "g then d");
+        assert_eq!(
+            SHORTCUTS
+                .iter()
+                .find(|s| s.keys == "g d")
+                .unwrap()
+                .display_keys(),
+            "g then d"
+        );
     }
 }

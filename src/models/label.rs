@@ -230,7 +230,9 @@ impl LabelEdit {
         for (label, before, wish) in choices {
             match (wish, before) {
                 (Some(true), CheckState::None | CheckState::Some) => edit.add.push(label.clone()),
-                (Some(false), CheckState::All | CheckState::Some) => edit.remove.push(label.clone()),
+                (Some(false), CheckState::All | CheckState::Some) => {
+                    edit.remove.push(label.clone())
+                }
                 _ => {}
             }
         }
@@ -290,18 +292,21 @@ mod label_tests {
         assert_eq!(check_state(sets, &id("A")), CheckState::All);
         assert_eq!(check_state(sets, &id("B")), CheckState::Some);
         assert_eq!(check_state(sets, &id("C")), CheckState::None);
-        assert_eq!(check_state(std::iter::empty::<&[LabelId]>(), &id("A")), CheckState::None);
+        assert_eq!(
+            check_state(std::iter::empty::<&[LabelId]>(), &id("A")),
+            CheckState::None
+        );
     }
 
     #[test]
     fn edits_contain_only_real_changes() {
         let choices = [
-            (id("keep"), CheckState::All, Some(true)),    // already on everywhere
-            (id("add"), CheckState::None, Some(true)),    // newly ticked
-            (id("fill"), CheckState::Some, Some(true)),   // mixed -> everywhere
-            (id("drop"), CheckState::All, Some(false)),   // unticked
+            (id("keep"), CheckState::All, Some(true)), // already on everywhere
+            (id("add"), CheckState::None, Some(true)), // newly ticked
+            (id("fill"), CheckState::Some, Some(true)), // mixed -> everywhere
+            (id("drop"), CheckState::All, Some(false)), // unticked
             (id("clear"), CheckState::Some, Some(false)), // mixed -> nowhere
-            (id("noop"), CheckState::None, Some(false)),  // off and stays off
+            (id("noop"), CheckState::None, Some(false)), // off and stays off
             (id("untouched"), CheckState::Some, None),
         ];
         let edit = LabelEdit::from_choices(&choices);
@@ -312,7 +317,10 @@ mod label_tests {
 
     #[test]
     fn edit_applies_locally_and_knows_when_a_thread_leaves() {
-        let edit = LabelEdit { add: vec![id("B")], remove: vec![id("A")] };
+        let edit = LabelEdit {
+            add: vec![id("B")],
+            remove: vec![id("A")],
+        };
         let mut labels = vec![id("A"), id("INBOX")];
         edit.apply_to(&mut labels);
         assert_eq!(labels, vec![id("INBOX"), id("B")]);
@@ -334,7 +342,13 @@ mod label_tests {
     fn tab_bar_follows_the_enabled_categories() {
         use Category::*;
         assert_eq!(Category::tabs(&[]), vec![Primary, Promotions, Social]);
-        assert_eq!(Category::tabs(&[Forums, Updates]), vec![Primary, Promotions, Social, Updates, Forums]);
-        assert_eq!(Category::tabs(&[Primary, Social, Updates, Updates]), vec![Primary, Promotions, Social, Updates]);
+        assert_eq!(
+            Category::tabs(&[Forums, Updates]),
+            vec![Primary, Promotions, Social, Updates, Forums]
+        );
+        assert_eq!(
+            Category::tabs(&[Primary, Social, Updates, Updates]),
+            vec![Primary, Promotions, Social, Updates]
+        );
     }
 }

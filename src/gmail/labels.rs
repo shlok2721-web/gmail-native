@@ -9,8 +9,8 @@ use serde_json::json;
 use super::client::{
     gather_bounded, require_valid_id, Body, BoxFuture, GmailClient, RetryPolicy, Spec,
 };
-use super::API_BASE;
 use super::models::{LabelList, LabelResource, Profile};
+use super::API_BASE;
 use crate::errors::{AppError, Result};
 use crate::models::label::{Label, LabelId, LabelKind, LabelsSnapshot, SystemLabel};
 
@@ -21,7 +21,8 @@ const COUNT_CONCURRENCY: usize = 6;
 impl GmailClient {
     /// `users.getProfile`
     pub async fn get_profile(&self) -> Result<Profile> {
-        self.get("/users/me/profile", &[("fields", "emailAddress,historyId")]).await
+        self.get("/users/me/profile", &[("fields", "emailAddress,historyId")])
+            .await
     }
 
     /// `users.labels.list` (ids and names only; counts need `labels.get`).

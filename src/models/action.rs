@@ -35,14 +35,38 @@ pub enum ActionRequest {
 impl ThreadAction {
     pub fn request(self) -> ActionRequest {
         match self {
-            ThreadAction::Archive => ActionRequest::Modify { add: &[], remove: &["INBOX"] },
-            ThreadAction::MoveToInbox => ActionRequest::Modify { add: &["INBOX"], remove: &[] },
-            ThreadAction::MarkRead => ActionRequest::Modify { add: &[], remove: &["UNREAD"] },
-            ThreadAction::MarkUnread => ActionRequest::Modify { add: &["UNREAD"], remove: &[] },
-            ThreadAction::Star => ActionRequest::Modify { add: &["STARRED"], remove: &[] },
-            ThreadAction::Unstar => ActionRequest::Modify { add: &[], remove: &["STARRED"] },
-            ThreadAction::ReportSpam => ActionRequest::Modify { add: &["SPAM"], remove: &["INBOX"] },
-            ThreadAction::NotSpam => ActionRequest::Modify { add: &["INBOX"], remove: &["SPAM"] },
+            ThreadAction::Archive => ActionRequest::Modify {
+                add: &[],
+                remove: &["INBOX"],
+            },
+            ThreadAction::MoveToInbox => ActionRequest::Modify {
+                add: &["INBOX"],
+                remove: &[],
+            },
+            ThreadAction::MarkRead => ActionRequest::Modify {
+                add: &[],
+                remove: &["UNREAD"],
+            },
+            ThreadAction::MarkUnread => ActionRequest::Modify {
+                add: &["UNREAD"],
+                remove: &[],
+            },
+            ThreadAction::Star => ActionRequest::Modify {
+                add: &["STARRED"],
+                remove: &[],
+            },
+            ThreadAction::Unstar => ActionRequest::Modify {
+                add: &[],
+                remove: &["STARRED"],
+            },
+            ThreadAction::ReportSpam => ActionRequest::Modify {
+                add: &["SPAM"],
+                remove: &["INBOX"],
+            },
+            ThreadAction::NotSpam => ActionRequest::Modify {
+                add: &["INBOX"],
+                remove: &["SPAM"],
+            },
             ThreadAction::Trash => ActionRequest::Trash,
             ThreadAction::Untrash => ActionRequest::Untrash,
         }
@@ -65,7 +89,10 @@ impl ThreadAction {
 
     /// Only destructive-looking actions offer "Undo" (as gmail.com does).
     pub fn is_undoable(self) -> bool {
-        matches!(self, ThreadAction::Archive | ThreadAction::Trash | ThreadAction::ReportSpam)
+        matches!(
+            self,
+            ThreadAction::Archive | ThreadAction::Trash | ThreadAction::ReportSpam
+        )
     }
 
     /// Text for the confirmation toast; `None` for actions that need no announcement.
@@ -176,7 +203,16 @@ mod tests {
     fn inverse_is_an_involution() {
         use ThreadAction::*;
         for action in [
-            Archive, MoveToInbox, Trash, Untrash, MarkRead, MarkUnread, Star, Unstar, ReportSpam, NotSpam,
+            Archive,
+            MoveToInbox,
+            Trash,
+            Untrash,
+            MarkRead,
+            MarkUnread,
+            Star,
+            Unstar,
+            ReportSpam,
+            NotSpam,
         ] {
             assert_eq!(action.inverse().inverse(), action);
         }
@@ -202,7 +238,10 @@ mod tests {
         assert!(ThreadAction::ReportSpam.is_undoable());
         assert_eq!(
             ThreadAction::ReportSpam.request(),
-            ActionRequest::Modify { add: &["SPAM"], remove: &["INBOX"] }
+            ActionRequest::Modify {
+                add: &["SPAM"],
+                remove: &["INBOX"]
+            }
         );
     }
 
@@ -223,8 +262,14 @@ mod tests {
 
     #[test]
     fn confirmation_text_pluralises() {
-        assert_eq!(ThreadAction::Archive.confirmation(1).unwrap(), "Conversation archived");
-        assert_eq!(ThreadAction::Trash.confirmation(3).unwrap(), "3 conversations moved to Trash");
+        assert_eq!(
+            ThreadAction::Archive.confirmation(1).unwrap(),
+            "Conversation archived"
+        );
+        assert_eq!(
+            ThreadAction::Trash.confirmation(3).unwrap(),
+            "3 conversations moved to Trash"
+        );
         assert!(ThreadAction::Star.confirmation(1).is_none());
     }
 }

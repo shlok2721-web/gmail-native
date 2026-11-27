@@ -75,7 +75,10 @@ pub struct SendJob {
 pub enum ComposeOutput {
     ReadyToSend(SendJob),
     /// The first save created this server draft (lets the main window avoid opening it twice).
-    DraftCreated { compose_id: u64, draft_id: String },
+    DraftCreated {
+        compose_id: u64,
+        draft_id: String,
+    },
     /// The window is gone (sent, kept, or discarded).
     Closed(u64),
 }
@@ -104,8 +107,14 @@ pub enum ComposeInput {
     AttachmentsPicked(Vec<PathBuf>),
     AttachmentLoaded(Result<Attachment, String>),
     RemoveAttachment(u64),
-    SaveFinished { revision: u64, result: Result<ServerIds, SaveFailure> },
-    DeleteFinished { draft_id: String, ok: bool },
+    SaveFinished {
+        revision: u64,
+        result: Result<ServerIds, SaveFailure>,
+    },
+    DeleteFinished {
+        draft_id: String,
+        ok: bool,
+    },
     SendClicked,
     SendConfirmed,
     DiscardClicked,
@@ -179,8 +188,19 @@ impl SimpleComponent for ComposeWindow {
             .build()
     }
 
-    fn init(init: Self::Init, root: Self::Root, sender: ComponentSender<Self>) -> ComponentParts<Self> {
-        let ComposeInit { id, seed, session, identities, contacts, parent } = init;
+    fn init(
+        init: Self::Init,
+        root: Self::Root,
+        sender: ComponentSender<Self>,
+    ) -> ComponentParts<Self> {
+        let ComposeInit {
+            id,
+            seed,
+            session,
+            identities,
+            contacts,
+            parent,
+        } = init;
         let draft = &seed.draft;
         root.set_transient_for(Some(&parent));
         root.set_destroy_with_parent(true);
@@ -189,7 +209,11 @@ impl SimpleComponent for ComposeWindow {
         let from_index = draft
             .from
             .as_ref()
-            .and_then(|from| identities.iter().position(|i| i.email.eq_ignore_ascii_case(&from.email)))
+            .and_then(|from| {
+                identities
+                    .iter()
+                    .position(|i| i.email.eq_ignore_ascii_case(&from.email))
+            })
             .unwrap_or_else(|| identities.iter().position(|i| i.is_default).unwrap_or(0));
 
         // ---- header bar -------------------------------------------------------------------
@@ -292,7 +316,8 @@ impl SimpleComponent for ComposeWindow {
         body.buffer().place_cursor(&body.buffer().start_iter());
         {
             let input = sender.input_sender().clone();
-            body.buffer().connect_changed(move |_| input.emit(ComposeInput::Edited));
+            body.buffer()
+                .connect_changed(move |_| input.emit(ComposeInput::Edited));
         }
         let body_scroller = gtk::ScrolledWindow::builder()
             .vexpand(true)
@@ -314,7 +339,9 @@ impl SimpleComponent for ComposeWindow {
         attachment_box.set_visible(false);
 
         // ---- assemble -------------------------------------------------------------------------
-        let banner = adw::Banner::new("This draft has rich formatting. Editing it here saves it as plain text.");
+        let banner = adw::Banner::new(
+            "This draft has rich formatting. Editing it here saves it as plain text.",
+        );
         banner.set_revealed(draft.lossy_html);
 
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -346,7 +373,9 @@ impl SimpleComponent for ComposeWindow {
 
         if let Some(dropdown) = &from_dropdown {
             let input = sender.input_sender().clone();
-            dropdown.connect_selected_notify(move |d| input.emit(ComposeInput::FromChanged(d.selected())));
+            dropdown.connect_selected_notify(move |d| {
+                input.emit(ComposeInput::FromChanged(d.selected()))
+            });
         }
 
         // ---- window-level behaviour --------------------------------------------------------------
@@ -368,7 +397,10 @@ impl SimpleComponent for ComposeWindow {
         {
             let input = sender.input_sender().clone();
             keys.connect_key_pressed(move |_, key, _, state| {
-                let enter = matches!(key, relm4::gtk::gdk::Key::Return | relm4::gtk::gdk::Key::KP_Enter);
+                let enter = matches!(
+                    key,
+                    relm4::gtk::gdk::Key::Return | relm4::gtk::gdk::Key::KP_Enter
+                );
                 if enter && state.contains(relm4::gtk::gdk::ModifierType::CONTROL_MASK) {
                     input.emit(ComposeInput::SendClicked);
                     glib::Propagation::Stop
@@ -441,7 +473,9 @@ impl SimpleComponent for ComposeWindow {
                     return;
                 }
                 self.sync.edit();
-                self.ui.title.set_title(&window_title(&self.ui.subject.text()));
+                self.ui
+                    .title
+                    .set_title(&window_title(&self.ui.subject.text()));
                 self.schedule_tick(&sender, AUTOSAVE_DELAY);
                 self.refresh_status();
             }
@@ -513,7 +547,10 @@ impl SimpleComponent for ComposeWindow {
                         let draft_id = ids.draft_id.clone();
                         self.sync.save_succeeded(revision, ids);
                         if first {
-                            let _ = sender.output(ComposeOutput::DraftCreated { compose_id: self.id, draft_id });
+                            let _ = sender.output(ComposeOutput::DraftCreated {
+                                compose_id: self.id,
+                                draft_id,
+                            });
                         }
                     }
                     Err(failure) => {
@@ -526,7 +563,9 @@ impl SimpleComponent for ComposeWindow {
                                 return;
                             }
                             Phase::Finalizing(Purpose::Discard) => {}
-                            Phase::Editing if failure.retryable => self.schedule_tick(&sender, RETRY_DELAY),
+                            Phase::Editing if failure.retryable => {
+                                self.schedule_tick(&sender, RETRY_DELAY)
+                            }
                             Phase::Editing => {}
                         }
                     }
@@ -538,7 +577,10 @@ impl SimpleComponent for ComposeWindow {
                 if ok {
                     self.sync.delete_succeeded();
                 } else {
-                    self.sync.delete_failed(ServerIds { draft_id, thread_id: None });
+                    self.sync.delete_failed(ServerIds {
+                        draft_id,
+                        thread_id: None,
+                    });
                     // The draft stays on the server; do not keep the user waiting.
                     if self.phase == Phase::Finalizing(Purpose::Discard) {
                         self.finish(&sender, None);
@@ -599,7 +641,11 @@ impl SimpleComponent for ComposeWindow {
                 }
                 let (draft, _) = self.collect_draft();
                 if draft.is_pristine(&self.baseline) {
-                    let purpose = if self.keep_when_pristine { Purpose::Keep } else { Purpose::Discard };
+                    let purpose = if self.keep_when_pristine {
+                        Purpose::Keep
+                    } else {
+                        Purpose::Discard
+                    };
                     self.begin_finalizing(purpose, &sender);
                 } else {
                     self.ask_keep_or_discard(&sender);
@@ -622,7 +668,9 @@ impl ComposeWindow {
         self.tick_generation += 1;
         let generation = self.tick_generation;
         let input = sender.input_sender().clone();
-        glib::timeout_add_local_once(delay, move || input.emit(ComposeInput::AutosaveTick(generation)));
+        glib::timeout_add_local_once(delay, move || {
+            input.emit(ComposeInput::AutosaveTick(generation))
+        });
     }
 
     /// Asks the state machine for the next network call and starts it.
@@ -707,7 +755,12 @@ impl ComposeWindow {
                     ids: ids.clone(),
                     rfc822_id: self.message_id.clone(),
                     recipients: draft.all_recipients().cloned().collect(),
-                    restore: ComposeSeed::restored(draft, self.baseline.clone(), ids, self.message_id.clone()),
+                    restore: ComposeSeed::restored(
+                        draft,
+                        self.baseline.clone(),
+                        ids,
+                        self.message_id.clone(),
+                    ),
                 };
                 self.finish(sender, Some(job));
             }
@@ -740,7 +793,9 @@ impl ComposeWindow {
 
     fn body_text(&self) -> String {
         let buffer = self.ui.body.buffer();
-        buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+        buffer
+            .text(&buffer.start_iter(), &buffer.end_iter(), false)
+            .to_string()
     }
 
     fn attachment_bytes(&self) -> usize {
@@ -771,9 +826,15 @@ impl ComposeWindow {
     }
 
     fn mark_invalid_fields(&self) {
-        self.ui.to.mark_invalid(!self.ui.to.parsed().invalid.is_empty());
-        self.ui.cc.mark_invalid(!self.ui.cc.parsed().invalid.is_empty());
-        self.ui.bcc.mark_invalid(!self.ui.bcc.parsed().invalid.is_empty());
+        self.ui
+            .to
+            .mark_invalid(!self.ui.to.parsed().invalid.is_empty());
+        self.ui
+            .cc
+            .mark_invalid(!self.ui.cc.parsed().invalid.is_empty());
+        self.ui
+            .bcc
+            .mark_invalid(!self.ui.bcc.parsed().invalid.is_empty());
     }
 
     fn toast(&self, message: &str) {
@@ -783,7 +844,10 @@ impl ComposeWindow {
     // ---- attachments --------------------------------------------------------------------------------
 
     fn pick_files(&self, sender: &ComponentSender<Self>) {
-        let dialog = gtk::FileDialog::builder().title("Attach files").modal(true).build();
+        let dialog = gtk::FileDialog::builder()
+            .title("Attach files")
+            .modal(true)
+            .build();
         let input = sender.input_sender().clone();
         dialog.open_multiple(Some(&self.window), gio::Cancellable::NONE, move |result| {
             let Ok(files) = result else { return }; // cancelled
@@ -826,7 +890,11 @@ impl ComposeWindow {
         }
         let count = self.attachments.len();
         self.ui.attachment_box.set_visible(count > 0);
-        toggle_class(&self.ui.attachment_total, "error", self.attachment_bytes() > MAX_ATTACHMENT_BYTES);
+        toggle_class(
+            &self.ui.attachment_total,
+            "error",
+            self.attachment_bytes() > MAX_ATTACHMENT_BYTES,
+        );
         self.ui.attachment_total.set_label(&format!(
             "{count} file{} · {} of {}",
             if count == 1 { "" } else { "s" },
@@ -929,12 +997,22 @@ async fn save_draft(
 
     let raw = tokio::task::spawn_blocking(move || mime::build_message(&draft, &message_id))
         .await
-        .map_err(|_| SaveFailure { message: "could not prepare the message.".to_owned(), retryable: false })?
-        .map_err(|error| SaveFailure { message: error.to_string(), retryable: false })?;
+        .map_err(|_| SaveFailure {
+            message: "could not prepare the message.".to_owned(),
+            retryable: false,
+        })?
+        .map_err(|error| SaveFailure {
+            message: error.to_string(),
+            retryable: false,
+        })?;
 
     let result = match &ids {
         None => client.create_draft(raw, thread_id.as_deref()).await,
-        Some(ids) => client.update_draft(&ids.draft_id, raw, thread_id.as_deref()).await,
+        Some(ids) => {
+            client
+                .update_draft(&ids.draft_id, raw, thread_id.as_deref())
+                .await
+        }
     };
     result.map_err(|error| SaveFailure {
         retryable: !matches!(error, AppError::Draft(_)),
@@ -953,8 +1031,16 @@ fn load_file(path: &std::path::Path) -> Result<Attachment, String> {
         return Err("That file is larger than the 25 MB attachment limit.".to_owned());
     }
     let data = std::fs::read(path).map_err(|_| "Could not read that file.".to_owned())?;
-    let filename = sanitize_filename(&path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-    let mime_type = mime_guess::from_path(path).first_or_octet_stream().essence_str().to_owned();
+    let filename = sanitize_filename(
+        &path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    );
+    let mime_type = mime_guess::from_path(path)
+        .first_or_octet_stream()
+        .essence_str()
+        .to_owned();
     Ok(Attachment {
         id: 0,
         filename,

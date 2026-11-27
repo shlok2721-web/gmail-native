@@ -64,7 +64,8 @@ impl TokenManager {
                 return Ok(token.value.clone());
             }
         }
-        let fresh = auth::refresh_access_token(&self.http, &self.oauth, &self.refresh_token).await?;
+        let fresh =
+            auth::refresh_access_token(&self.http, &self.oauth, &self.refresh_token).await?;
         // A token granted by an older version (read-only) must go through consent again.
         if let Some(scope) = &fresh.scope {
             if !auth::grants_required_scope(scope) {
@@ -141,7 +142,8 @@ impl GmailClient {
 
     /// `GET {API_BASE}{path}` with query parameters (keys may repeat).
     pub async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T> {
-        self.json_request(Method::GET, path, query, Body::Empty).await
+        self.json_request(Method::GET, path, query, Body::Empty)
+            .await
     }
 
     /// `POST {API_BASE}{path}` with an optional JSON body. Only use for idempotent
@@ -192,12 +194,18 @@ impl GmailClient {
     }
 
     /// Like [`GmailClient::call`] for responses without a body (`DELETE` answers 204).
-    pub(super) async fn call_empty(&self, spec: &Spec<'_>) -> std::result::Result<(), RequestFailure> {
+    pub(super) async fn call_empty(
+        &self,
+        spec: &Spec<'_>,
+    ) -> std::result::Result<(), RequestFailure> {
         self.execute(spec).await.map(|_| ())
     }
 
     /// The request loop. Returns the body of the first successful response.
-    pub(super) async fn execute(&self, spec: &Spec<'_>) -> std::result::Result<Bytes, RequestFailure> {
+    pub(super) async fn execute(
+        &self,
+        spec: &Spec<'_>,
+    ) -> std::result::Result<Bytes, RequestFailure> {
         let url = format!("{}{}", spec.base, spec.path);
         let mut attempt = 0;
         let mut refreshed = false;
@@ -220,7 +228,9 @@ impl GmailClient {
                 Body::Empty => {}
                 Body::Json(value) => builder = builder.json(value),
                 Body::Raw { content_type, data } => {
-                    builder = builder.header(CONTENT_TYPE, content_type.as_str()).body(data.clone());
+                    builder = builder
+                        .header(CONTENT_TYPE, content_type.as_str())
+                        .body(data.clone());
                 }
             }
             if let Some(timeout) = spec.timeout {
@@ -242,7 +252,9 @@ impl GmailClient {
                             tokio::time::sleep(backoff(attempt, None)).await;
                             continue;
                         }
-                        Disposition::Ambiguous => return Err(RequestFailure::ambiguous(error.into())),
+                        Disposition::Ambiguous => {
+                            return Err(RequestFailure::ambiguous(error.into()))
+                        }
                         // Includes "retries used up": a connect failure never delivered anything.
                         Disposition::Retry { .. } | Disposition::Reject => {
                             return Err(RequestFailure::rejected(error.into()))
@@ -279,7 +291,8 @@ impl GmailClient {
 
             let failure = Failure::Status {
                 code: status.as_u16(),
-                rate_limited: status == StatusCode::FORBIDDEN && body_text.contains("ateLimitExceeded"),
+                rate_limited: status == StatusCode::FORBIDDEN
+                    && body_text.contains("ateLimitExceeded"),
                 retry_after,
             };
             match classify(spec.policy, &failure) {
@@ -325,7 +338,10 @@ pub enum Body<'a> {
     Json(&'a serde_json::Value),
     /// Raw bytes with their own content type (media and multipart uploads). `Bytes` is
     /// reference-counted, so retries never copy a 25 MB attachment.
-    Raw { content_type: String, data: Bytes },
+    Raw {
+        content_type: String,
+        data: Bytes,
+    },
 }
 
 pub(super) struct Spec<'a> {
@@ -350,11 +366,17 @@ pub struct RequestFailure {
 
 impl RequestFailure {
     fn rejected(error: AppError) -> Self {
-        Self { error, ambiguous: false }
+        Self {
+            error,
+            ambiguous: false,
+        }
     }
 
     fn ambiguous(error: AppError) -> Self {
-        Self { error, ambiguous: true }
+        Self {
+            error,
+            ambiguous: true,
+        }
     }
 }
 
@@ -397,17 +419,35 @@ pub fn classify(policy: RetryPolicy, failure: &Failure) -> Disposition {
 
         (RetryPolicy::Idempotent, Failure::Timeout) => Disposition::Retry { after: None },
         (RetryPolicy::Idempotent, Failure::Transport) => Disposition::Reject,
-        (RetryPolicy::Idempotent, Failure::Status { code, rate_limited, retry_after }) => {
+        (
+            RetryPolicy::Idempotent,
+            Failure::Status {
+                code,
+                rate_limited,
+                retry_after,
+            },
+        ) => {
             if *code == 429 || *code >= 500 || *rate_limited {
-                Disposition::Retry { after: *retry_after }
+                Disposition::Retry {
+                    after: *retry_after,
+                }
             } else {
                 Disposition::Reject
             }
         }
 
-        (RetryPolicy::NoBlindRetry, Failure::Timeout | Failure::Transport) => Disposition::Ambiguous,
-        (RetryPolicy::NoBlindRetry, Failure::Status { code, retry_after, .. }) => match *code {
-            429 => Disposition::Retry { after: *retry_after },
+        (RetryPolicy::NoBlindRetry, Failure::Timeout | Failure::Transport) => {
+            Disposition::Ambiguous
+        }
+        (
+            RetryPolicy::NoBlindRetry,
+            Failure::Status {
+                code, retry_after, ..
+            },
+        ) => match *code {
+            429 => Disposition::Retry {
+                after: *retry_after,
+            },
             500..=599 => Disposition::Ambiguous,
             _ => Disposition::Reject,
         },
@@ -435,7 +475,9 @@ fn backoff(attempt: u32, retry_after_secs: Option<u64>) -> Duration {
 pub fn require_valid_id(id: &str) -> Result<()> {
     let valid = !id.is_empty()
         && id.len() <= 128
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     if valid {
         Ok(())
     } else {
@@ -476,21 +518,48 @@ mod tests {
     use super::*;
 
     fn status(code: u16) -> Failure {
-        Failure::Status { code, rate_limited: false, retry_after: None }
+        Failure::Status {
+            code,
+            rate_limited: false,
+            retry_after: None,
+        }
     }
 
     #[test]
     fn idempotent_requests_retry_transient_failures() {
         let p = RetryPolicy::Idempotent;
-        assert_eq!(classify(p, &Failure::Connect), Disposition::Retry { after: None });
-        assert_eq!(classify(p, &Failure::Timeout), Disposition::Retry { after: None });
-        assert_eq!(classify(p, &status(503)), Disposition::Retry { after: None });
         assert_eq!(
-            classify(p, &Failure::Status { code: 429, rate_limited: false, retry_after: Some(3) }),
+            classify(p, &Failure::Connect),
+            Disposition::Retry { after: None }
+        );
+        assert_eq!(
+            classify(p, &Failure::Timeout),
+            Disposition::Retry { after: None }
+        );
+        assert_eq!(
+            classify(p, &status(503)),
+            Disposition::Retry { after: None }
+        );
+        assert_eq!(
+            classify(
+                p,
+                &Failure::Status {
+                    code: 429,
+                    rate_limited: false,
+                    retry_after: Some(3)
+                }
+            ),
             Disposition::Retry { after: Some(3) }
         );
         assert_eq!(
-            classify(p, &Failure::Status { code: 403, rate_limited: true, retry_after: None }),
+            classify(
+                p,
+                &Failure::Status {
+                    code: 403,
+                    rate_limited: true,
+                    retry_after: None
+                }
+            ),
             Disposition::Retry { after: None }
         );
         assert_eq!(classify(p, &status(403)), Disposition::Reject);
@@ -503,9 +572,19 @@ mod tests {
     fn send_is_only_retried_when_it_provably_never_went_out() {
         let p = RetryPolicy::NoBlindRetry;
         // Provably not delivered: retry.
-        assert_eq!(classify(p, &Failure::Connect), Disposition::Retry { after: None });
         assert_eq!(
-            classify(p, &Failure::Status { code: 429, rate_limited: false, retry_after: Some(2) }),
+            classify(p, &Failure::Connect),
+            Disposition::Retry { after: None }
+        );
+        assert_eq!(
+            classify(
+                p,
+                &Failure::Status {
+                    code: 429,
+                    rate_limited: false,
+                    retry_after: Some(2)
+                }
+            ),
             Disposition::Retry { after: Some(2) }
         );
         // Might have been delivered: never retry, report as ambiguous.
@@ -520,7 +599,14 @@ mod tests {
         }
         // Even a rate-limit-flavoured 403 is not retried for sends.
         assert_eq!(
-            classify(p, &Failure::Status { code: 403, rate_limited: true, retry_after: None }),
+            classify(
+                p,
+                &Failure::Status {
+                    code: 403,
+                    rate_limited: true,
+                    retry_after: None
+                }
+            ),
             Disposition::Reject
         );
     }

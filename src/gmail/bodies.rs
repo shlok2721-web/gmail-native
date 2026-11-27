@@ -40,7 +40,9 @@ pub fn decode_raw(encoded: &str) -> Result<Vec<u8>> {
             other => other,
         })
         .collect();
-    URL_SAFE_NO_PAD.decode(cleaned).map_err(|_| AppError::Decode)
+    URL_SAFE_NO_PAD
+        .decode(cleaned)
+        .map_err(|_| AppError::Decode)
 }
 
 impl GmailClient {
@@ -115,13 +117,25 @@ fn strip_tags(html: &str) -> String {
 
 /// Gmail stores signatures as HTML; compose wants plain text.
 pub fn signature_to_text(html: &str) -> Option<String> {
-    let text = if html.contains('<') { html_to_plain(html) } else { html.to_owned() };
-    let text: String = text.replace("\r\n", "\n").trim().chars().take(2_000).collect();
+    let text = if html.contains('<') {
+        html_to_plain(html)
+    } else {
+        html.to_owned()
+    };
+    let text: String = text
+        .replace("\r\n", "\n")
+        .trim()
+        .chars()
+        .take(2_000)
+        .collect();
     (!text.is_empty()).then_some(text)
 }
 
 fn normalise(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n").trim_end().to_owned()
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim_end()
+        .to_owned()
 }
 
 /// The plain-text body, preferring `text/plain` and converting HTML only when that is all
@@ -150,13 +164,18 @@ fn extract_text(message: &Message<'_>) -> (String, bool) {
 }
 
 fn has_html_part(message: &Message<'_>) -> bool {
-    message.parts().any(|part| matches!(part.kind(), PartKind::Html))
+    message
+        .parts()
+        .any(|part| matches!(part.kind(), PartKind::Html))
 }
 
 fn convert_address(name: Option<&str>, email: Option<&str>) -> Option<Address> {
     let email = email?.trim();
     (!email.is_empty()).then(|| Address {
-        name: name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned),
+        name: name
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned),
         email: email.to_owned(),
     })
 }
@@ -358,7 +377,10 @@ JVBERi0xLjQK\r\n\
         let text = signature_to_text(html).unwrap();
         assert!(text.starts_with("Jane Doe\nEngineer, Acme"), "{text}");
         assert!(!text.contains('<'));
-        assert_eq!(signature_to_text("Just text\r\n").as_deref(), Some("Just text"));
+        assert_eq!(
+            signature_to_text("Just text\r\n").as_deref(),
+            Some("Just text")
+        );
         assert_eq!(signature_to_text("  <div><br></div> "), None);
     }
 
@@ -375,6 +397,9 @@ JVBERi0xLjQK\r\n\
         raw.extend(std::iter::repeat(b'x').take(crate::models::body::MAX_BODY_CHARS + 100));
         let body = parse_message(&raw).unwrap();
         assert!(body.truncated);
-        assert_eq!(body.text.chars().count(), crate::models::body::MAX_BODY_CHARS);
+        assert_eq!(
+            body.text.chars().count(),
+            crate::models::body::MAX_BODY_CHARS
+        );
     }
 }

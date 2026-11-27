@@ -71,12 +71,20 @@ impl RecipientField {
 
         // Replace the token being typed with the chosen address.
         let accept: Rc<dyn Fn(&Address)> = {
-            let (entry, popover, suppress, on_edit) =
-                (entry.clone(), popover.clone(), suppress.clone(), on_edit.clone());
+            let (entry, popover, suppress, on_edit) = (
+                entry.clone(),
+                popover.clone(),
+                suppress.clone(),
+                on_edit.clone(),
+            );
             Rc::new(move |address: &Address| {
                 let text = entry.text().to_string();
                 let (head, _) = split_last_token(&text);
-                let spacer = if head.is_empty() || head.ends_with(char::is_whitespace) { "" } else { " " };
+                let spacer = if head.is_empty() || head.ends_with(char::is_whitespace) {
+                    ""
+                } else {
+                    " "
+                };
                 let updated = format!("{head}{spacer}{}, ", format_address(address));
                 suppress.set(true);
                 entry.set_text(&updated);
@@ -100,8 +108,13 @@ impl RecipientField {
 
         // ---- typing
         {
-            let (popover, list, hits, suppress, on_edit) =
-                (popover.clone(), list.clone(), hits.clone(), suppress.clone(), on_edit.clone());
+            let (popover, list, hits, suppress, on_edit) = (
+                popover.clone(),
+                list.clone(),
+                hits.clone(),
+                suppress.clone(),
+                on_edit.clone(),
+            );
             entry.connect_changed(move |entry| {
                 if suppress.get() {
                     return;
@@ -154,7 +167,8 @@ impl RecipientField {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         {
-            let (popover, list, hits, accept) = (popover.clone(), list.clone(), hits.clone(), accept.clone());
+            let (popover, list, hits, accept) =
+                (popover.clone(), list.clone(), hits.clone(), accept.clone());
             keys.connect_key_pressed(move |_, key, _, _| {
                 if !popover.is_visible() {
                     return glib::Propagation::Proceed;
@@ -193,7 +207,11 @@ impl RecipientField {
         }
         entry.add_controller(keys);
 
-        let field = Self { row, entry: entry.clone(), suppress };
+        let field = Self {
+            row,
+            entry: entry.clone(),
+            suppress,
+        };
 
         // ---- focus-out: close the popover and tidy the text
         let focus = gtk::EventControllerFocus::new();

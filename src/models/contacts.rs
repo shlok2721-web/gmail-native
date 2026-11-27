@@ -87,7 +87,12 @@ impl Contacts {
         }
     }
 
-    pub fn observe_all<'a>(&mut self, addresses: impl IntoIterator<Item = &'a Address>, me: &[String], now: i64) {
+    pub fn observe_all<'a>(
+        &mut self,
+        addresses: impl IntoIterator<Item = &'a Address>,
+        me: &[String],
+        now: i64,
+    ) {
         for address in addresses {
             self.observe(address, me, now);
         }
@@ -126,11 +131,11 @@ impl Contacts {
             .filter_map(|(key, contact)| {
                 let rank = if key.starts_with(&needle) {
                     0
-                } else if contact
-                    .name
-                    .as_deref()
-                    .is_some_and(|n| n.to_lowercase().split_whitespace().any(|w| w.starts_with(&needle)))
-                {
+                } else if contact.name.as_deref().is_some_and(|n| {
+                    n.to_lowercase()
+                        .split_whitespace()
+                        .any(|w| w.starts_with(&needle))
+                }) {
                     1
                 } else if key.contains(&needle) {
                     2
@@ -147,7 +152,10 @@ impl Contacts {
                 .then(b.last_seen.cmp(&a.last_seen))
                 .then(a.email.cmp(&b.email))
         });
-        hits.into_iter().take(limit).map(|(_, c)| c.address()).collect()
+        hits.into_iter()
+            .take(limit)
+            .map(|(_, c)| c.address())
+            .collect()
     }
 
     pub fn to_json(&self) -> serde_json::Result<String> {
@@ -189,8 +197,19 @@ mod tests {
         c.observe(&a("Bob Smith <robert@example.org>"), &me(), 1);
         c.observe(&a("smithers@example.net"), &me(), 1);
         c.observe(&a("blacksmith@example.net"), &me(), 1);
-        let emails: Vec<String> = c.suggest("smith", 10).into_iter().map(|x| x.email).collect();
-        assert_eq!(emails, ["smithers@example.net", "robert@example.org", "blacksmith@example.net"]);
+        let emails: Vec<String> = c
+            .suggest("smith", 10)
+            .into_iter()
+            .map(|x| x.email)
+            .collect();
+        assert_eq!(
+            emails,
+            [
+                "smithers@example.net",
+                "robert@example.org",
+                "blacksmith@example.net"
+            ]
+        );
         assert!(c.suggest("zzz", 5).is_empty());
         assert!(c.suggest("  ", 5).is_empty());
     }
@@ -199,12 +218,23 @@ mod tests {
     fn ignores_me_and_malformed_addresses_and_dedupes_case() {
         let mut c = Contacts::new("me@example.com");
         c.observe(&a("ME@example.com"), &me(), 1);
-        c.observe(&Address { name: None, email: "not an address".into() }, &me(), 1);
+        c.observe(
+            &Address {
+                name: None,
+                email: "not an address".into(),
+            },
+            &me(),
+            1,
+        );
         c.observe(&a("Dan <Dan@Example.org>"), &me(), 1);
         c.observe(&a("dan@example.org"), &me(), 2);
         assert_eq!(c.len(), 1);
         let dan = &c.suggest("dan", 1)[0];
-        assert_eq!(dan.name.as_deref(), Some("Dan"), "a later nameless sighting keeps the name");
+        assert_eq!(
+            dan.name.as_deref(),
+            Some("Dan"),
+            "a later nameless sighting keeps the name"
+        );
     }
 
     #[test]
@@ -220,7 +250,10 @@ mod tests {
     fn store_stays_bounded() {
         let mut c = Contacts::new("me@example.com");
         let many: Vec<Address> = (0..MAX_CONTACTS + 10)
-            .map(|i| Address { name: None, email: format!("user{i}@example.org") })
+            .map(|i| Address {
+                name: None,
+                email: format!("user{i}@example.org"),
+            })
             .collect();
         c.observe_all(&many, &me(), 1);
         assert_eq!(c.len(), MAX_CONTACTS);

@@ -102,12 +102,17 @@ pub fn is_valid_email(email: &str) -> bool {
     let Some((local, domain)) = email.rsplit_once('@') else {
         return false;
     };
-    if local.is_empty() || local.len() > 64 || local.starts_with('.') || local.ends_with('.') || local.contains("..") {
+    if local.is_empty()
+        || local.len() > 64
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+    {
         return false;
     }
-    let local_ok = local.chars().all(|c| {
-        c.is_ascii_alphanumeric() || "!#$%&'*+/=?^_`{|}~.-".contains(c)
-    });
+    let local_ok = local
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+/=?^_`{|}~.-".contains(c));
     if !local_ok {
         return false;
     }
@@ -162,7 +167,10 @@ fn token_ranges(raw: &str) -> Vec<(usize, usize)> {
 }
 
 fn split_tokens(raw: &str) -> Vec<String> {
-    token_ranges(raw).into_iter().map(|(s, e)| raw[s..e].to_owned()).collect()
+    token_ranges(raw)
+        .into_iter()
+        .map(|(s, e)| raw[s..e].to_owned())
+        .collect()
 }
 
 /// For completion: `(head, last)` where `last` is the token being typed and `head` is
@@ -199,7 +207,12 @@ pub fn parse_recipients(raw: &str) -> ParsedRecipients {
 
 /// `Name <addr>` (name quoted when it contains specials) or the bare address.
 pub fn format_address(address: &Address) -> String {
-    match address.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+    match address
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+    {
         None => address.email.clone(),
         Some(name) => {
             let plain = name
@@ -216,7 +229,10 @@ pub fn format_address(address: &Address) -> String {
 }
 
 pub fn format_address_list(list: &[Address]) -> String {
-    list.iter().map(format_address).collect::<Vec<_>>().join(", ")
+    list.iter()
+        .map(format_address)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn same_address(a: &Address, b: &Address) -> bool {
@@ -234,7 +250,8 @@ fn dedupe(list: Vec<Address>) -> Vec<Address> {
 }
 
 fn is_me(address: &Address, me: &[String]) -> bool {
-    me.iter().any(|mine| mine.eq_ignore_ascii_case(&address.email))
+    me.iter()
+        .any(|mine| mine.eq_ignore_ascii_case(&address.email))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -317,7 +334,10 @@ pub struct Draft {
 impl fmt::Debug for Draft {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Draft")
-            .field("recipients", &(self.to.len() + self.cc.len() + self.bcc.len()))
+            .field(
+                "recipients",
+                &(self.to.len() + self.cc.len() + self.bcc.len()),
+            )
             .field("body_chars", &self.body.chars().count())
             .field("attachments", &self.attachments.len())
             .field("is_reply", &self.reply.is_some())
@@ -354,7 +374,11 @@ impl Draft {
         if let Some(from) = &self.from {
             check_address(from, Field::From)?;
         }
-        for (field, list) in [(Field::To, &self.to), (Field::Cc, &self.cc), (Field::Bcc, &self.bcc)] {
+        for (field, list) in [
+            (Field::To, &self.to),
+            (Field::Cc, &self.cc),
+            (Field::Bcc, &self.bcc),
+        ] {
             for address in list {
                 check_address(address, field)?;
             }
@@ -363,7 +387,8 @@ impl Draft {
             return Err(DraftError::HeaderInjection(Field::Subject));
         }
         for attachment in &self.attachments {
-            if has_header_breaker(&attachment.filename) || has_header_breaker(&attachment.mime_type) {
+            if has_header_breaker(&attachment.filename) || has_header_breaker(&attachment.mime_type)
+            {
                 return Err(DraftError::HeaderInjection(Field::Attachment));
             }
         }
@@ -399,7 +424,9 @@ fn check_address(address: &Address, field: Field) -> Result<(), DraftError> {
 
 /// Would adding `extra` bytes keep the attachments within Gmail's limit?
 pub fn attachment_fits(current_total: usize, extra: usize) -> bool {
-    current_total.checked_add(extra).is_some_and(|total| total <= MAX_ATTACHMENT_BYTES)
+    current_total
+        .checked_add(extra)
+        .is_some_and(|total| total <= MAX_ATTACHMENT_BYTES)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -407,7 +434,8 @@ pub fn attachment_fits(current_total: usize, extra: usize) -> bool {
 // ---------------------------------------------------------------------------------------
 
 fn starts_with_ci(text: &str, prefix: &str) -> bool {
-    text.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 /// `Re: x`, never `Re: Re: x`.
@@ -632,7 +660,10 @@ pub fn new_message_seed(from: &SendAs, message_id: String) -> ComposeSeed {
 }
 
 /// Gmail answers from the alias the original was addressed to; otherwise the default.
-pub fn choose_identity<'a>(identities: &'a [SendAs], original: &OriginalMessage) -> Option<&'a SendAs> {
+pub fn choose_identity<'a>(
+    identities: &'a [SendAs],
+    original: &OriginalMessage,
+) -> Option<&'a SendAs> {
     identities
         .iter()
         .find(|identity| {
@@ -720,7 +751,10 @@ pub fn build_reply(
     let (to, cc) = reply_recipients(original, kind, me);
     let quoted = format!(
         "{}\n{}",
-        attribution(original.sent_at.with_timezone(&offset), original.from.as_ref()),
+        attribution(
+            original.sent_at.with_timezone(&offset),
+            original.from.as_ref()
+        ),
         quote_text(&original.body)
     );
     let draft = Draft {
@@ -751,7 +785,10 @@ pub fn build_forward(
     quoted.push_str(&format!("From: {from_line}\n"));
     quoted.push_str(&format!(
         "Date: {}\n",
-        original.sent_at.with_timezone(&offset).format("%a, %b %-d, %Y at %-I:%M %p")
+        original
+            .sent_at
+            .with_timezone(&offset)
+            .format("%a, %b %-d, %Y at %-I:%M %p")
     ));
     quoted.push_str(&format!("Subject: {}\n", original.subject.trim()));
     if !original.to.is_empty() {
@@ -766,7 +803,11 @@ pub fn build_forward(
         quoted.push_str(&format!(
             "\n\n[{} attachment{} of the original message not included]",
             original.attachment_count,
-            if original.attachment_count == 1 { "" } else { "s" }
+            if original.attachment_count == 1 {
+                ""
+            } else {
+                "s"
+            }
         ));
     }
     quoted.push('\n');
@@ -826,12 +867,28 @@ mod tests {
 
     #[test]
     fn email_validation() {
-        for ok in ["a@b.co", "first.last+tag@sub.example.org", "o'brien@example.ie"] {
+        for ok in [
+            "a@b.co",
+            "first.last+tag@sub.example.org",
+            "o'brien@example.ie",
+        ] {
             assert!(is_valid_email(ok), "{ok}");
         }
         for bad in [
-            "", "plain", "a@b", "a@@b.com", "@b.com", "a@.com", "a@b..com", "a b@c.com",
-            "a@b.c", "a@-b.com", "a<b>@c.com", ".a@b.com", "a..b@c.com", "a@b.com\r\nBcc: x@y.zz",
+            "",
+            "plain",
+            "a@b",
+            "a@@b.com",
+            "@b.com",
+            "a@.com",
+            "a@b..com",
+            "a b@c.com",
+            "a@b.c",
+            "a@-b.com",
+            "a<b>@c.com",
+            ".a@b.com",
+            "a..b@c.com",
+            "a@b.com\r\nBcc: x@y.zz",
         ] {
             assert!(!is_valid_email(bad), "{bad:?}");
         }
@@ -839,9 +896,15 @@ mod tests {
 
     #[test]
     fn parses_typed_recipients() {
-        let parsed = parse_recipients("Ann <ann@x.org>, bob@y.net; \"Doe, J\" <j@z.com>\n ANN@x.org, nonsense, ");
+        let parsed = parse_recipients(
+            "Ann <ann@x.org>, bob@y.net; \"Doe, J\" <j@z.com>\n ANN@x.org, nonsense, ",
+        );
         assert_eq!(
-            parsed.valid.iter().map(|a| a.email.as_str()).collect::<Vec<_>>(),
+            parsed
+                .valid
+                .iter()
+                .map(|a| a.email.as_str())
+                .collect::<Vec<_>>(),
             ["ann@x.org", "bob@y.net", "j@z.com"]
         );
         assert_eq!(parsed.valid[2].name.as_deref(), Some("Doe, J"));
@@ -853,7 +916,10 @@ mod tests {
         assert_eq!(split_last_token(""), ("", ""));
         assert_eq!(split_last_token("al"), ("", "al"));
         assert_eq!(split_last_token("a@x.org, bo"), ("a@x.org,", " bo"));
-        assert_eq!(split_last_token("\"Doe, J\" <j@z.com>, "), ("\"Doe, J\" <j@z.com>,", " "));
+        assert_eq!(
+            split_last_token("\"Doe, J\" <j@z.com>, "),
+            ("\"Doe, J\" <j@z.com>,", " ")
+        );
         assert_eq!(split_last_token("\"Doe, J"), ("", "\"Doe, J"));
         assert_eq!(split_last_token("Ann <a@x.org; b"), ("", "Ann <a@x.org; b"));
         assert_eq!(split_last_token("ünï; zö"), ("ünï;", " zö"));
@@ -861,7 +927,11 @@ mod tests {
 
     #[test]
     fn formatting_round_trips() {
-        let list = vec![addr("Plain Name <a@x.org>"), addr("\"Doe, \\\"J\\\"\" <j@z.com>"), addr("c@y.net")];
+        let list = vec![
+            addr("Plain Name <a@x.org>"),
+            addr("\"Doe, \\\"J\\\"\" <j@z.com>"),
+            addr("c@y.net"),
+        ];
         let text = format_address_list(&list);
         let back = parse_recipients(&text);
         assert!(back.invalid.is_empty(), "{text}");
@@ -895,7 +965,10 @@ mod tests {
 
     #[test]
     fn attribution_line() {
-        let at = Utc.with_ymd_and_hms(2026, 11, 25, 15, 4, 0).unwrap().with_timezone(&utc());
+        let at = Utc
+            .with_ymd_and_hms(2026, 11, 25, 15, 4, 0)
+            .unwrap()
+            .with_timezone(&utc());
         assert_eq!(
             attribution(at, Some(&addr("Alice <alice@example.org>"))),
             "On Wed, Nov 25, 2026 at 3:04 PM, Alice <alice@example.org> wrote:"
@@ -910,7 +983,10 @@ mod tests {
         assert_eq!(compose_body(None, Some("> q")), "\n\n> q");
         let body = compose_body(Some("Me"), Some("> q"));
         assert_eq!(body, "\n\n-- \nMe\n\n> q");
-        assert_eq!(swap_signature(&body, Some("Me"), Some("Work\nCorp")), "\n\n-- \nWork\nCorp\n\n> q");
+        assert_eq!(
+            swap_signature(&body, Some("Me"), Some("Work\nCorp")),
+            "\n\n-- \nWork\nCorp\n\n> q"
+        );
         assert_eq!(swap_signature(&body, Some("Me"), None), "\n\n> q");
         // An edited signature is not touched.
         assert_eq!(swap_signature("hello", Some("Me"), Some("X")), "hello");
@@ -943,7 +1019,9 @@ mod tests {
         o.cc.push(addr("BOB@example.net"));
         let (to, cc) = reply_recipients(&o, ComposeAction::ReplyAll, &me());
         assert_eq!(to.len(), 2);
-        assert!(!cc.iter().any(|a| a.email.eq_ignore_ascii_case("bob@example.net")));
+        assert!(!cc
+            .iter()
+            .any(|a| a.email.eq_ignore_ascii_case("bob@example.net")));
     }
 
     #[test]
@@ -964,14 +1042,26 @@ mod tests {
 
     #[test]
     fn reply_seed_threads_and_quotes() {
-        let seed = build_reply(&original(), ComposeAction::Reply, &me(), &identity(Some("Me")), utc(), "id1".into());
+        let seed = build_reply(
+            &original(),
+            ComposeAction::Reply,
+            &me(),
+            &identity(Some("Me")),
+            utc(),
+            "id1".into(),
+        );
         let d = &seed.draft;
         assert_eq!(d.subject, "Re: Lunch?");
         let reply = d.reply.as_ref().unwrap();
         assert_eq!(reply.thread_id, "thr1");
         assert_eq!(reply.in_reply_to.as_deref(), Some("abc@mail.example.org"));
-        assert_eq!(reply.references, vec!["root@mail.example.org", "abc@mail.example.org"]);
-        assert!(d.body.starts_with("\n\n-- \nMe\n\nOn Wed, Nov 25, 2026 at 3:04 PM, Alice"));
+        assert_eq!(
+            reply.references,
+            vec!["root@mail.example.org", "abc@mail.example.org"]
+        );
+        assert!(d
+            .body
+            .starts_with("\n\n-- \nMe\n\nOn Wed, Nov 25, 2026 at 3:04 PM, Alice"));
         assert!(d.body.contains("\n> Are you free?\n>\n>> earlier\n> Bye"));
         assert_eq!(d.from.as_ref().unwrap().email, "me@example.com");
         assert!(seed.draft.is_pristine(&seed.baseline));
@@ -997,23 +1087,37 @@ mod tests {
         assert_eq!(d.subject, "Fwd: Lunch?");
         assert!(d.reply.is_none());
         assert!(d.to.is_empty());
-        assert!(d.body.contains("---------- Forwarded message ---------\nFrom: Alice <alice@example.org>\n"));
-        assert!(d.body.contains("Subject: Lunch?\nTo: me@example.com, Bob <bob@example.net>\nCc: "));
+        assert!(d
+            .body
+            .contains("---------- Forwarded message ---------\nFrom: Alice <alice@example.org>\n"));
+        assert!(d
+            .body
+            .contains("Subject: Lunch?\nTo: me@example.com, Bob <bob@example.net>\nCc: "));
         assert!(d.body.contains("Cc: carol@example.net, ME@example.com"));
-        assert!(d.body.contains("[2 attachments of the original message not included]"));
+        assert!(d
+            .body
+            .contains("[2 attachments of the original message not included]"));
     }
 
     #[test]
     fn identity_choice_prefers_the_addressed_alias() {
         let ids = vec![
             identity(None),
-            SendAs { email: "alias@example.com".into(), display_name: None, signature: None, is_default: false },
+            SendAs {
+                email: "alias@example.com".into(),
+                display_name: None,
+                signature: None,
+                is_default: false,
+            },
         ];
         let mut o = original();
         assert_eq!(choose_identity(&ids, &o).unwrap().email, "me@example.com");
         o.to = vec![addr("Alias@Example.com")];
         o.cc.clear();
-        assert_eq!(choose_identity(&ids, &o).unwrap().email, "alias@example.com");
+        assert_eq!(
+            choose_identity(&ids, &o).unwrap().email,
+            "alias@example.com"
+        );
         assert!(choose_identity(&[], &o).is_none());
     }
 
@@ -1021,29 +1125,58 @@ mod tests {
 
     #[test]
     fn header_injection_is_rejected_everywhere() {
-        let mut d = Draft { to: vec![addr("a@b.co")], ..Draft::default() };
+        let mut d = Draft {
+            to: vec![addr("a@b.co")],
+            ..Draft::default()
+        };
         assert!(d.validate_for_send().is_ok());
 
         d.subject = "Hi\r\nBcc: evil@x.org".into();
-        assert_eq!(d.validate(), Err(DraftError::HeaderInjection(Field::Subject)));
+        assert_eq!(
+            d.validate(),
+            Err(DraftError::HeaderInjection(Field::Subject))
+        );
         d.subject.clear();
 
-        d.to = vec![Address { name: Some("Eve\nBcc: x@y.zz".into()), email: "a@b.co".into() }];
+        d.to = vec![Address {
+            name: Some("Eve\nBcc: x@y.zz".into()),
+            email: "a@b.co".into(),
+        }];
         assert_eq!(d.validate(), Err(DraftError::HeaderInjection(Field::To)));
 
-        d.to = vec![Address { name: None, email: "a@b.co\r\nX: y".into() }];
+        d.to = vec![Address {
+            name: None,
+            email: "a@b.co\r\nX: y".into(),
+        }];
         assert_eq!(d.validate(), Err(DraftError::HeaderInjection(Field::To)));
 
         d.to = vec![addr("a@b.co")];
-        d.attachments.push(Attachment { id: 1, filename: "x\r\ny".into(), mime_type: "text/plain".into(), data: Arc::new(vec![]) });
-        assert_eq!(d.validate(), Err(DraftError::HeaderInjection(Field::Attachment)));
+        d.attachments.push(Attachment {
+            id: 1,
+            filename: "x\r\ny".into(),
+            mime_type: "text/plain".into(),
+            data: Arc::new(vec![]),
+        });
+        assert_eq!(
+            d.validate(),
+            Err(DraftError::HeaderInjection(Field::Attachment))
+        );
     }
 
     #[test]
     fn invalid_addresses_and_missing_recipients() {
-        let d = Draft { cc: vec![Address { name: None, email: "nope".into() }], ..Draft::default() };
+        let d = Draft {
+            cc: vec![Address {
+                name: None,
+                email: "nope".into(),
+            }],
+            ..Draft::default()
+        };
         assert_eq!(d.validate(), Err(DraftError::InvalidAddress(Field::Cc)));
-        assert_eq!(Draft::default().validate_for_send(), Err(DraftError::NoRecipients));
+        assert_eq!(
+            Draft::default().validate_for_send(),
+            Err(DraftError::NoRecipients)
+        );
         assert!(Draft::default().validate().is_ok());
     }
 
@@ -1052,7 +1185,10 @@ mod tests {
         assert!(attachment_fits(0, MAX_ATTACHMENT_BYTES));
         assert!(!attachment_fits(1, MAX_ATTACHMENT_BYTES));
         assert!(!attachment_fits(usize::MAX, 1));
-        let mut d = Draft { to: vec![addr("a@b.co")], ..Draft::default() };
+        let mut d = Draft {
+            to: vec![addr("a@b.co")],
+            ..Draft::default()
+        };
         d.attachments.push(Attachment {
             id: 1,
             filename: "big.bin".into(),
@@ -1073,7 +1209,14 @@ mod tests {
 
     #[test]
     fn pristine_ignores_surrounding_whitespace_only() {
-        let seed = build_reply(&original(), ComposeAction::Reply, &me(), &identity(None), utc(), "i".into());
+        let seed = build_reply(
+            &original(),
+            ComposeAction::Reply,
+            &me(),
+            &identity(None),
+            utc(),
+            "i".into(),
+        );
         let mut d = seed.draft.clone();
         d.body.push_str("\n\n");
         assert!(d.is_pristine(&seed.baseline));
@@ -1087,10 +1230,22 @@ mod tests {
             to: vec![addr("secret.person@example.org")],
             subject: "Top secret subject".into(),
             body: "Top secret body".into(),
-            attachments: vec![Attachment { id: 1, filename: "secret.pdf".into(), mime_type: "x/y".into(), data: Arc::new(vec![1]) }],
+            attachments: vec![Attachment {
+                id: 1,
+                filename: "secret.pdf".into(),
+                mime_type: "x/y".into(),
+                data: Arc::new(vec![1]),
+            }],
             ..Draft::default()
         };
-        let seed = ComposeSeed::existing(d.clone(), ServerIds { draft_id: "d1".into(), thread_id: None }, "mid".into());
+        let seed = ComposeSeed::existing(
+            d.clone(),
+            ServerIds {
+                draft_id: "d1".into(),
+                thread_id: None,
+            },
+            "mid".into(),
+        );
         let shown = format!("{d:?} {seed:?} {:?}", original());
         for needle in ["secret", "Secret", "example.org", "Lunch", "alice"] {
             assert!(!shown.contains(needle), "{needle} leaked: {shown}");

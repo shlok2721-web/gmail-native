@@ -21,7 +21,9 @@ pub fn install_actions(on_open: impl Fn(String) + 'static) {
 
     let open = gio::SimpleAction::new(OPEN_THREAD, Some(glib::VariantTy::STRING));
     open.connect_activate(move |_, parameter| {
-        let thread = parameter.and_then(|value| value.get::<String>()).unwrap_or_default();
+        let thread = parameter
+            .and_then(|value| value.get::<String>())
+            .unwrap_or_default();
         on_open(thread);
     });
     app.add_action(&open);

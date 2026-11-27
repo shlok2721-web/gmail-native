@@ -93,8 +93,13 @@ pub enum InboxInput {
     BulkAction(ThreadAction),
     Command(InboxCommand),
     /// Open "Label as…" (`from_button`: anchored to the bulk-bar button).
-    LabelMenu { from_button: bool },
-    Snooze { ids: Vec<ThreadId>, until: DateTime<Utc> },
+    LabelMenu {
+        from_button: bool,
+    },
+    Snooze {
+        ids: Vec<ThreadId>,
+        until: DateTime<Utc>,
+    },
     /// Optimistic local change; `remove` drops the rows instead of updating them.
     Apply {
         ids: Vec<ThreadId>,
@@ -113,10 +118,22 @@ pub enum InboxOutput {
     CategoryChanged(Category),
     RefreshRequested,
     OpenThread(ThreadId),
-    Action { ids: Vec<ThreadId>, action: ThreadAction },
-    Snooze { ids: Vec<ThreadId>, until: DateTime<Utc> },
-    EditLabels { ids: Vec<ThreadId>, edit: LabelEdit },
-    CreateLabel { name: String, ids: Vec<ThreadId> },
+    Action {
+        ids: Vec<ThreadId>,
+        action: ThreadAction,
+    },
+    Snooze {
+        ids: Vec<ThreadId>,
+        until: DateTime<Utc>,
+    },
+    EditLabels {
+        ids: Vec<ThreadId>,
+        edit: LabelEdit,
+    },
+    CreateLabel {
+        name: String,
+        ids: Vec<ThreadId>,
+    },
     NextPage,
     PreviousPage,
 }
@@ -171,7 +188,11 @@ impl Inbox {
                 let row = item.borrow();
                 let selected = row.selected.get();
                 let id = row.thread.id.clone();
-                if selected { Some(id) } else { None }
+                if selected {
+                    Some(id)
+                } else {
+                    None
+                }
             })
             .collect()
     }
@@ -248,7 +269,10 @@ impl Inbox {
         let sets: Vec<Vec<LabelId>> = ids
             .iter()
             .filter_map(|id| {
-                let position = self.positions_of(std::slice::from_ref(id)).into_iter().next()?;
+                let position = self
+                    .positions_of(std::slice::from_ref(id))
+                    .into_iter()
+                    .next()?;
                 let item = self.list.get(position)?;
                 let labels = item.borrow().thread.label_ids.clone();
                 Some(labels)
@@ -297,7 +321,12 @@ impl Inbox {
         let input = self.input.clone();
         snooze::present_menu(
             &self.list_anchor,
-            move |until| input.emit(InboxInput::Snooze { ids: ids.clone(), until }),
+            move |until| {
+                input.emit(InboxInput::Snooze {
+                    ids: ids.clone(),
+                    until,
+                })
+            },
             || {},
         );
     }
@@ -312,7 +341,12 @@ fn bulk_button(action: ThreadAction, tooltip: &str, input: &Sender<InboxInput>) 
 
 /// (Re)creates the category tabs. The active tab is set *before* the handlers are
 /// connected, so building them never reports a change.
-fn build_tabs(tabs: &gtk::Box, categories: &[Category], active: Category, input: &Sender<InboxInput>) {
+fn build_tabs(
+    tabs: &gtk::Box,
+    categories: &[Category],
+    active: Category,
+    input: &Sender<InboxInput>,
+) {
     while let Some(child) = tabs.first_child() {
         tabs.remove(&child);
     }
@@ -411,12 +445,20 @@ impl SimpleComponent for Inbox {
         bulk.set_visible(false);
         bulk.append(&selected_label);
         bulk.append(&bulk_button(ThreadAction::Archive, "Archive", &input));
-        bulk.append(&bulk_button(ThreadAction::ReportSpam, "Report spam", &input));
+        bulk.append(&bulk_button(
+            ThreadAction::ReportSpam,
+            "Report spam",
+            &input,
+        ));
         bulk.append(&bulk_button(ThreadAction::Trash, "Move to Trash", &input));
         bulk.append(&snooze_button);
         bulk.append(&label_button);
         bulk.append(&bulk_button(ThreadAction::MarkRead, "Mark as read", &input));
-        bulk.append(&bulk_button(ThreadAction::MarkUnread, "Mark as unread", &input));
+        bulk.append(&bulk_button(
+            ThreadAction::MarkUnread,
+            "Mark as unread",
+            &input,
+        ));
 
         let range_label = gtk::Label::new(None);
         range_label.add_css_class("caption");
@@ -565,15 +607,20 @@ impl SimpleComponent for Inbox {
                 self.range = page.range_label();
                 self.has_previous = page.start > 0;
                 self.has_next = page.next_page_token.is_some();
-                self.view = if page.threads.is_empty() { View::Empty } else { View::List };
+                self.view = if page.threads.is_empty() {
+                    View::Empty
+                } else {
+                    View::List
+                };
 
                 let input = self.input.clone();
                 self.list.clear();
-                self.list.extend_from_iter(page.threads.into_iter().map(|thread| {
-                    let row = ThreadRow::new(thread, input.clone());
-                    row.selected.set(keep.contains(row.thread.id.as_str()));
-                    row
-                }));
+                self.list
+                    .extend_from_iter(page.threads.into_iter().map(|thread| {
+                        let row = ThreadRow::new(thread, input.clone());
+                        row.selected.set(keep.contains(row.thread.id.as_str()));
+                        row
+                    }));
                 self.recount();
             }
             InboxInput::SetLoading => self.view = View::Loading,
@@ -665,7 +712,11 @@ impl SimpleComponent for Inbox {
                             .get(position)
                             .is_some_and(|item| item.borrow().thread.starred)
                     });
-                    let action = if all_starred { ThreadAction::Unstar } else { ThreadAction::Star };
+                    let action = if all_starred {
+                        ThreadAction::Unstar
+                    } else {
+                        ThreadAction::Star
+                    };
                     let _ = sender.output(InboxOutput::Action { ids, action });
                 }
                 InboxCommand::Snooze => self.open_snooze_menu(),
@@ -675,7 +726,11 @@ impl SimpleComponent for Inbox {
             InboxInput::Snooze { ids, until } => {
                 let _ = sender.output(InboxOutput::Snooze { ids, until });
             }
-            InboxInput::Apply { ids, action, remove } => {
+            InboxInput::Apply {
+                ids,
+                action,
+                remove,
+            } => {
                 let positions = self.positions_of(&ids);
                 if remove {
                     self.remove_rows(&positions);
@@ -704,7 +759,9 @@ impl SimpleComponent for Inbox {
         let has_selection = self.selected_count > 0;
         widgets.bulk.set_visible(has_selection);
         widgets.refresh.set_visible(!has_selection);
-        widgets.selected_label.set_label(&format!("{} selected", self.selected_count));
+        widgets
+            .selected_label
+            .set_label(&format!("{} selected", self.selected_count));
         if !has_selection && widgets.select_all.is_active() {
             widgets.suppress.set(true);
             widgets.select_all.set_active(false);

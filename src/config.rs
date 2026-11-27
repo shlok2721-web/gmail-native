@@ -131,14 +131,17 @@ pub struct ComposeSettings {
 
 impl Default for ComposeSettings {
     fn default() -> Self {
-        Self { undo_send_seconds: 10 }
+        Self {
+            undo_send_seconds: 10,
+        }
     }
 }
 
 impl ComposeSettings {
     /// A hand-edited config may hold any number; snap it to something sensible.
     pub fn undo_delay_seconds(&self) -> u32 {
-        self.undo_send_seconds.min(*UNDO_DELAYS.last().unwrap_or(&30))
+        self.undo_send_seconds
+            .min(*UNDO_DELAYS.last().unwrap_or(&30))
     }
 }
 

@@ -116,8 +116,10 @@ pub fn present(
     apply.set_halign(gtk::Align::End);
     {
         let popover = popover.clone();
-        let choices: Vec<(LabelId, CheckState)> =
-            choices.iter().map(|(label, state)| (label.id.clone(), *state)).collect();
+        let choices: Vec<(LabelId, CheckState)> = choices
+            .iter()
+            .map(|(label, state)| (label.id.clone(), *state))
+            .collect();
         apply.connect_clicked(move |_| {
             let picked: Vec<(LabelId, CheckState, Option<bool>)> = choices
                 .iter()

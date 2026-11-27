@@ -22,7 +22,9 @@ pub fn present_menu(
     on_pick: impl Fn(DateTime<Utc>) + 'static,
     on_closed: impl Fn() + 'static,
 ) {
-    let parent_window = anchor.root().and_then(|root| root.downcast::<gtk::Window>().ok());
+    let parent_window = anchor
+        .root()
+        .and_then(|root| root.downcast::<gtk::Window>().ok());
     let on_pick: OnPick = Rc::new(on_pick);
 
     let popover = gtk::Popover::new();
@@ -146,8 +148,13 @@ fn present_picker(parent: Option<gtk::Window>, on_pick: OnPick) {
         cancel.connect_clicked(move |_| window.close());
     }
     {
-        let (window, calendar, hour, minute, error) =
-            (window.clone(), calendar.clone(), hour.clone(), minute.clone(), error.clone());
+        let (window, calendar, hour, minute, error) = (
+            window.clone(),
+            calendar.clone(),
+            hour.clone(),
+            minute.clone(),
+            error.clone(),
+        );
         save.connect_clicked(move |_| {
             let date = calendar.date();
             let chosen = snooze::custom_time(

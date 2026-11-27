@@ -32,7 +32,11 @@ pub async fn wake_all(client: &GmailClient, ids: Vec<String>) -> WakeReport {
         .collect();
 
     let mut report = WakeReport::default();
-    for (id, outcome) in gather_bounded(WAKE_CONCURRENCY, tasks).await.into_iter().flatten() {
+    for (id, outcome) in gather_bounded(WAKE_CONCURRENCY, tasks)
+        .await
+        .into_iter()
+        .flatten()
+    {
         match outcome {
             Ok(WakeOutcome::Woken) => report.woken.push(id),
             Ok(WakeOutcome::Gone) => report.gone.push(id),

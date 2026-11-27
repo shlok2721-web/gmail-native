@@ -7,8 +7,8 @@ use relm4::{adw, gtk};
 use crate::app::APP_NAME;
 use crate::config::Config;
 use crate::models::account::Account;
-use crate::ui::icons::Icon;
 use crate::ui::icon_button;
+use crate::ui::icons::Icon;
 use crate::ui::search_bar;
 
 pub struct Header {

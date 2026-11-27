@@ -56,7 +56,9 @@ pub struct TokenSet {
 
 impl fmt::Debug for TokenSet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TokenSet").field("tokens", &"<redacted>").finish()
+        f.debug_struct("TokenSet")
+            .field("tokens", &"<redacted>")
+            .finish()
     }
 }
 
@@ -175,7 +177,11 @@ pub async fn refresh_access_token(
 
 /// Best-effort revocation on sign-out. Failures are not fatal.
 pub async fn revoke_token(http: &reqwest::Client, token: &str) {
-    let result = http.post(REVOKE_ENDPOINT).form(&[("token", token)]).send().await;
+    let result = http
+        .post(REVOKE_ENDPOINT)
+        .form(&[("token", token)])
+        .send()
+        .await;
     if let Err(error) = result {
         tracing::warn!(%error, "token revocation request failed");
     }
@@ -199,8 +205,14 @@ async fn request_tokens(http: &reqwest::Client, form: &[(&str, &str)]) -> Result
     if error.error == "invalid_grant" {
         Err(AppError::AuthExpired)
     } else {
-        let code = if error.error.is_empty() { "unknown" } else { error.error.as_str() };
-        Err(AppError::Auth(format!("Google rejected the sign-in request ({code}).")))
+        let code = if error.error.is_empty() {
+            "unknown"
+        } else {
+            error.error.as_str()
+        };
+        Err(AppError::Auth(format!(
+            "Google rejected the sign-in request ({code})."
+        )))
     }
 }
 
@@ -216,12 +228,13 @@ async fn wait_for_callback(listener: &TcpListener, expected_state: &str) -> Resu
     loop {
         let (mut stream, _) = listener.accept().await?;
 
-        let head = match tokio::time::timeout(Duration::from_secs(10), read_request_head(&mut stream))
-            .await
-        {
-            Ok(Ok(head)) => head,
-            _ => continue,
-        };
+        let head =
+            match tokio::time::timeout(Duration::from_secs(10), read_request_head(&mut stream))
+                .await
+            {
+                Ok(Ok(head)) => head,
+                _ => continue,
+            };
         let Some(target) = request_target(&head) else {
             respond(&mut stream, 400, "Bad request").await;
             continue;
@@ -251,7 +264,12 @@ async fn wait_for_callback(listener: &TcpListener, expected_state: &str) -> Resu
             continue;
         }
         if let Some(error) = error {
-            respond(&mut stream, 200, "Sign-in was cancelled. You can close this tab.").await;
+            respond(
+                &mut stream,
+                200,
+                "Sign-in was cancelled. You can close this tab.",
+            )
+            .await;
             return Err(AppError::Auth(format!("Google reported: {error}")));
         }
         match code {
@@ -332,13 +350,17 @@ mod tests {
     #[test]
     fn scope_check() {
         assert!(grants_required_scope(&format!("openid {GMAIL_MODIFY}")));
-        assert!(!grants_required_scope("https://www.googleapis.com/auth/gmail.readonly"));
+        assert!(!grants_required_scope(
+            "https://www.googleapis.com/auth/gmail.readonly"
+        ));
     }
 
     #[test]
     fn pkce_values_are_urlsafe_and_long_enough() {
         let verifier = random_urlsafe(32);
         assert!(verifier.len() >= 43);
-        assert!(verifier.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert!(verifier
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
     }
 }

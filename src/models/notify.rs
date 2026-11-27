@@ -23,7 +23,11 @@ pub enum NotifyContent {
 }
 
 impl NotifyContent {
-    pub const ALL: [NotifyContent; 3] = [NotifyContent::Full, NotifyContent::SenderOnly, NotifyContent::Hidden];
+    pub const ALL: [NotifyContent; 3] = [
+        NotifyContent::Full,
+        NotifyContent::SenderOnly,
+        NotifyContent::Hidden,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -85,7 +89,10 @@ pub struct Notice {
 }
 
 /// Unread inbox conversations that were not seen before.
-pub fn new_arrivals<'a>(known: &HashSet<String>, threads: &'a [ThreadSummary]) -> Vec<&'a ThreadSummary> {
+pub fn new_arrivals<'a>(
+    known: &HashSet<String>,
+    threads: &'a [ThreadSummary],
+) -> Vec<&'a ThreadSummary> {
     threads
         .iter()
         .filter(|t| t.unread && t.has_label("INBOX") && !known.contains(t.id.as_str()))
@@ -101,11 +108,19 @@ pub fn remember(known: &mut HashSet<String>, threads: &[ThreadSummary]) {
 }
 
 fn sender_of(thread: &ThreadSummary) -> String {
-    thread.participants.first().cloned().unwrap_or_else(|| "Someone".to_owned())
+    thread
+        .participants
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "Someone".to_owned())
 }
 
 /// One notice per conversation, or a single summary when many arrive at once.
-pub fn notices(arrivals: &[&ThreadSummary], content: NotifyContent, max_individual: usize) -> Vec<Notice> {
+pub fn notices(
+    arrivals: &[&ThreadSummary],
+    content: NotifyContent,
+    max_individual: usize,
+) -> Vec<Notice> {
     if arrivals.is_empty() {
         return Vec::new();
     }
@@ -186,7 +201,11 @@ mod tests {
             unread,
             starred: false,
             has_attachment: false,
-            label_ids: if inbox { vec![LabelId::new("INBOX")] } else { Vec::new() },
+            label_ids: if inbox {
+                vec![LabelId::new("INBOX")]
+            } else {
+                Vec::new()
+            },
             snoozed_until: None,
         }
     }
@@ -201,7 +220,10 @@ mod tests {
         ];
         let mut known = HashSet::new();
         known.insert("b".to_owned());
-        let ids: Vec<_> = new_arrivals(&known, &threads).iter().map(|t| t.id.as_str()).collect();
+        let ids: Vec<_> = new_arrivals(&known, &threads)
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect();
         assert_eq!(ids, ["a"]);
         remember(&mut known, &threads);
         assert!(new_arrivals(&known, &threads).is_empty());
@@ -212,14 +234,29 @@ mod tests {
         let t = thread("a", "Ann", "Secret plans", true, true);
         let one = [&t];
         let full = &notices(&one, NotifyContent::Full, 3)[0];
-        assert_eq!((full.title.as_str(), full.body.as_str()), ("Ann", "Secret plans"));
+        assert_eq!(
+            (full.title.as_str(), full.body.as_str()),
+            ("Ann", "Secret plans")
+        );
         let sender = &notices(&one, NotifyContent::SenderOnly, 3)[0];
-        assert_eq!((sender.title.as_str(), sender.body.as_str()), ("Ann", "New message"));
+        assert_eq!(
+            (sender.title.as_str(), sender.body.as_str()),
+            ("Ann", "New message")
+        );
         let hidden = &notices(&one, NotifyContent::Hidden, 3)[0];
-        assert_eq!((hidden.title.as_str(), hidden.body.as_str()), ("New message", ""));
-        assert!(![&full.title, &full.body, &sender.body, &hidden.title, &hidden.body]
-            .iter()
-            .any(|s| s.contains("@")));
+        assert_eq!(
+            (hidden.title.as_str(), hidden.body.as_str()),
+            ("New message", "")
+        );
+        assert!(![
+            &full.title,
+            &full.body,
+            &sender.body,
+            &hidden.title,
+            &hidden.body
+        ]
+        .iter()
+        .any(|s| s.contains("@")));
         assert_eq!(full.thread.as_ref().unwrap().as_str(), "a");
     }
 
@@ -243,7 +280,10 @@ mod tests {
     #[test]
     fn wake_notice_pluralises_and_never_reveals_content() {
         assert!(wake_notice(1).title.starts_with("A snoozed conversation"));
-        assert_eq!(wake_notice(3).title, "3 snoozed conversations are back in your inbox");
+        assert_eq!(
+            wake_notice(3).title,
+            "3 snoozed conversations are back in your inbox"
+        );
         assert!(wake_notice(2).body.is_empty());
     }
 }

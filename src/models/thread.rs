@@ -149,7 +149,10 @@ mod tests {
         assert_eq!(format_list_date(at(2026, 11, 24, 23, 0), now), "Yesterday");
         assert_eq!(format_list_date(at(2026, 11, 22, 9, 0), now), "Sun");
         assert_eq!(format_list_date(at(2026, 11, 10, 9, 0), now), "Nov 10");
-        assert_eq!(format_list_date(at(2025, 12, 31, 9, 0), now), "Dec 31, 2025");
+        assert_eq!(
+            format_list_date(at(2025, 12, 31, 9, 0), now),
+            "Dec 31, 2025"
+        );
     }
 
     #[test]

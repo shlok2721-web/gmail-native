@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
-use relm4::gtk::{gdk, gio, glib};
 use relm4::gtk::prelude::*;
+use relm4::gtk::{gdk, gio, glib};
 use relm4::prelude::*;
 use relm4::{adw, gtk, Controller, Sender};
 
@@ -32,11 +32,13 @@ use crate::models::contacts::Contacts;
 use crate::models::draft::{
     build_forward, build_reply, choose_identity, ComposeAction, ComposeSeed, OriginalMessage,
 };
-use crate::models::label::{Category, Label, LabelEdit, LabelId, LabelsSnapshot, Mailbox, SystemLabel};
+use crate::models::label::{
+    Category, Label, LabelEdit, LabelId, LabelsSnapshot, Mailbox, SystemLabel,
+};
+use crate::models::message::{Address, Conversation, MessageMeta};
 use crate::models::notify;
 use crate::models::shortcuts::{self, Command, Resolution};
 use crate::models::snooze::{describe_wake, SnoozeStore};
-use crate::models::message::{Address, Conversation, MessageMeta};
 use crate::models::thread::{ThreadId, ThreadPage, ThreadSummary};
 use crate::services::{self, notifications};
 use crate::session::{self, Session};
@@ -69,7 +71,10 @@ enum Mode {
 /// What the `z` shortcut reverses.
 enum UndoKind {
     /// The inverse of an archive / trash / spam action.
-    Action { ids: Vec<ThreadId>, action: ThreadAction },
+    Action {
+        ids: Vec<ThreadId>,
+        action: ThreadAction,
+    },
     Snooze(Vec<ThreadId>),
 }
 
@@ -90,7 +95,10 @@ struct Composer {
 
 /// Mailboxes where a finished compose changes what the list shows.
 fn affects_view(mailbox: &Mailbox) -> bool {
-    matches!(mailbox, Mailbox::System(SystemLabel::Drafts | SystemLabel::Sent))
+    matches!(
+        mailbox,
+        Mailbox::System(SystemLabel::Drafts | SystemLabel::Sent)
+    )
 }
 
 pub struct Window {
@@ -151,7 +159,10 @@ pub enum WindowInput {
     SignInRequested,
     OpenUrl(String),
     SessionReady(Session),
-    SessionFailed { message: String, silent: bool },
+    SessionFailed {
+        message: String,
+        silent: bool,
+    },
     SessionExpired(String),
     SignOutRequested,
     // mailbox navigation
@@ -164,35 +175,72 @@ pub enum WindowInput {
     // async results
     LabelsLoaded(LabelsSnapshot),
     LabelsFailed(String),
-    PageLoaded { generation: u64, page: ThreadPage },
-    PageFailed { generation: u64, message: String },
+    PageLoaded {
+        generation: u64,
+        page: ThreadPage,
+    },
+    PageFailed {
+        generation: u64,
+        message: String,
+    },
     // conversation
     OpenThread(ThreadId),
     ConversationLoaded(Conversation),
-    ConversationFailed { id: ThreadId, message: String },
+    ConversationFailed {
+        id: ThreadId,
+        message: String,
+    },
     BackToList,
     // compose (M4)
     ComposeRequested,
     IdentitiesLoaded(Vec<SendAs>),
-    BodiesLoaded { thread: String, bodies: Vec<(String, MessageBody)> },
-    ComposeFromMessage { message_id: String, action: ComposeAction },
-    ComposeBodyReady { message_id: String, action: ComposeAction, body: Option<MessageBody> },
+    BodiesLoaded {
+        thread: String,
+        bodies: Vec<(String, MessageBody)>,
+    },
+    ComposeFromMessage {
+        message_id: String,
+        action: ComposeAction,
+    },
+    ComposeBodyReady {
+        message_id: String,
+        action: ComposeAction,
+        body: Option<MessageBody>,
+    },
     DraftOpened(Box<Result<Option<ComposeSeed>, String>>),
     Composer(ComposeOutput),
     SendNow(u64),
     UndoSend(u64),
-    SendFinished { job_id: u64, result: SendResult },
-    SendConfirmed { job_id: u64, outcome: Confirmation },
+    SendFinished {
+        job_id: u64,
+        result: SendResult,
+    },
+    SendConfirmed {
+        job_id: u64,
+        outcome: Confirmation,
+    },
     SendAgain(u64),
     UndoDelayChanged(u32),
     // actions
-    Action { ids: Vec<ThreadId>, action: ThreadAction },
+    Action {
+        ids: Vec<ThreadId>,
+        action: ThreadAction,
+    },
     ConversationAction(ThreadAction),
-    Undo { ids: Vec<ThreadId>, action: ThreadAction },
-    ActionFinished { result: Result<(), String>, reload: bool },
+    Undo {
+        ids: Vec<ThreadId>,
+        action: ThreadAction,
+    },
+    ActionFinished {
+        result: Result<(), String>,
+        reload: bool,
+    },
     // change detection
     Poll,
-    HistoryChecked { changed: bool, history_id: Option<String> },
+    HistoryChecked {
+        changed: bool,
+        history_id: Option<String>,
+    },
     // M5: navigation, keys, settings
     GoTo(Mailbox),
     Shortcut(Command),
@@ -202,18 +250,37 @@ pub enum WindowInput {
     Quit,
     Present,
     // M5: labels
-    EditLabels { ids: Vec<ThreadId>, edit: LabelEdit },
+    EditLabels {
+        ids: Vec<ThreadId>,
+        edit: LabelEdit,
+    },
     ConversationEditLabels(LabelEdit),
-    CreateLabel { name: String, ids: Vec<ThreadId> },
+    CreateLabel {
+        name: String,
+        ids: Vec<ThreadId>,
+    },
     ConversationCreateLabel(String),
     LabelRemoved(LabelId),
     // M5: snooze
-    Snooze { ids: Vec<ThreadId>, until: DateTime<Utc> },
+    Snooze {
+        ids: Vec<ThreadId>,
+        until: DateTime<Utc>,
+    },
     ConversationSnooze(DateTime<Utc>),
-    UndoSnooze { ids: Vec<ThreadId> },
-    SnoozeFinished { ids: Vec<ThreadId>, result: Result<(), String> },
+    UndoSnooze {
+        ids: Vec<ThreadId>,
+    },
+    SnoozeFinished {
+        ids: Vec<ThreadId>,
+        result: Result<(), String>,
+    },
     SnoozeTick,
-    SnoozeWoken { woken: Vec<String>, gone: Vec<String>, failure: Option<String>, signed_out: bool },
+    SnoozeWoken {
+        woken: Vec<String>,
+        gone: Vec<String>,
+        failure: Option<String>,
+        signed_out: bool,
+    },
     // M5: notifications
     NotifyChecked(Vec<ThreadSummary>),
     NotificationClicked(String),
@@ -254,7 +321,8 @@ impl Window {
 
     fn start_sign_in(&self, sender: &ComponentSender<Self>) {
         let Some(oauth) = self.config.oauth_client() else {
-            self.signin.emit(SignInInput::SetState(SignInState::NotConfigured));
+            self.signin
+                .emit(SignInInput::SetState(SignInState::NotConfigured));
             return;
         };
         self.signin.emit(SignInInput::SetState(SignInState::Busy(
@@ -348,7 +416,8 @@ impl Window {
         self.config.account = None;
         self.persist();
         self.header.emit(HeaderInput::SetAccount(None));
-        self.sidebar.emit(SidebarInput::SetLabels(LabelsSnapshot::default()));
+        self.sidebar
+            .emit(SidebarInput::SetLabels(LabelsSnapshot::default()));
         self.signin.emit(SignInInput::SetState(state));
     }
 
@@ -468,7 +537,10 @@ impl Window {
         if !self.identities.is_empty() {
             return self.identities.clone();
         }
-        self.session.iter().map(|s| SendAs::fallback(&s.account)).collect()
+        self.session
+            .iter()
+            .map(|s| SendAs::fallback(&s.account))
+            .collect()
     }
 
     fn my_addresses(&self) -> Vec<String> {
@@ -480,7 +552,10 @@ impl Window {
 
     fn default_identity(&self) -> Option<SendAs> {
         let all = self.identities_or_fallback();
-        all.iter().find(|i| i.is_default).or_else(|| all.first()).cloned()
+        all.iter()
+            .find(|i| i.is_default)
+            .or_else(|| all.first())
+            .cloned()
     }
 
     /// Opens a compose window for `seed`.
@@ -502,19 +577,31 @@ impl Window {
             })
             .forward(sender.input_sender(), WindowInput::Composer);
         controller.widget().present();
-        self.composers.push(Composer { id, draft_id, controller });
+        self.composers.push(Composer {
+            id,
+            draft_id,
+            controller,
+        });
     }
 
     fn compose_new(&mut self, sender: &ComponentSender<Self>) {
         let Some(identity) = self.default_identity() else {
             return;
         };
-        let seed = crate::models::draft::new_message_seed(&identity, new_message_id(Some(&identity.email)));
+        let seed = crate::models::draft::new_message_seed(
+            &identity,
+            new_message_id(Some(&identity.email)),
+        );
         self.open_compose(seed, sender);
     }
 
     /// Reply, reply-all or forward a message of the open conversation.
-    fn compose_from_message(&mut self, message_id: &str, action: ComposeAction, sender: &ComponentSender<Self>) {
+    fn compose_from_message(
+        &mut self,
+        message_id: &str,
+        action: ComposeAction,
+        sender: &ComponentSender<Self>,
+    ) {
         let Some(conversation) = &self.shown else {
             return;
         };
@@ -522,7 +609,11 @@ impl Window {
             return;
         };
         if message.body.is_some() {
-            let (message, thread, subject) = (message.clone(), conversation.id.clone(), conversation.subject.clone());
+            let (message, thread, subject) = (
+                message.clone(),
+                conversation.id.clone(),
+                conversation.subject.clone(),
+            );
             self.start_compose_from(&message, &thread, &subject, action, sender);
             return;
         }
@@ -533,7 +624,11 @@ impl Window {
         let (id, input) = (message_id.to_owned(), Self::input(sender));
         relm4::spawn(async move {
             let body = session.client.get_message_body(&id).await.ok();
-            input.emit(WindowInput::ComposeBodyReady { message_id: id, action, body });
+            input.emit(WindowInput::ComposeBodyReady {
+                message_id: id,
+                action,
+                body,
+            });
         });
     }
 
@@ -564,15 +659,28 @@ impl Window {
             cc: message.cc.clone(),
             subject,
             sent_at: message.sent_at,
-            body: message.body.as_ref().map(|b| b.text.clone()).unwrap_or_default(),
+            body: message
+                .body
+                .as_ref()
+                .map(|b| b.text.clone())
+                .unwrap_or_default(),
             attachment_count: message.body.as_ref().map_or(0, |b| b.attachments.len()),
         };
-        let from = choose_identity(&identities, &original).cloned().unwrap_or(default);
+        let from = choose_identity(&identities, &original)
+            .cloned()
+            .unwrap_or(default);
         let offset = *chrono::Local::now().offset();
         let message_id = new_message_id(Some(&from.email));
         let seed = match action {
             ComposeAction::Forward => build_forward(&original, &from, offset, message_id),
-            _ => build_reply(&original, action, &self.my_addresses(), &from, offset, message_id),
+            _ => build_reply(
+                &original,
+                action,
+                &self.my_addresses(),
+                &from,
+                offset,
+                message_id,
+            ),
         };
         self.open_compose(seed, sender);
     }
@@ -593,7 +701,10 @@ impl Window {
                     .filter(|m| m.label_ids.iter().any(|l| l == "DRAFT"))
                     .map(|m| m.id.clone())
                     .collect();
-                let Some(found) = client.find_draft_for_thread(id.as_str(), &draft_messages).await? else {
+                let Some(found) = client
+                    .find_draft_for_thread(id.as_str(), &draft_messages)
+                    .await?
+                else {
                     return Ok(None);
                 };
                 let (ids, raw) = client.get_draft_raw(&found.draft_id).await?;
@@ -624,7 +735,11 @@ impl Window {
     }
 
     fn present_composer_of(&self, draft_id: &str) -> bool {
-        match self.composers.iter().find(|c| c.draft_id.as_deref() == Some(draft_id)) {
+        match self
+            .composers
+            .iter()
+            .find(|c| c.draft_id.as_deref() == Some(draft_id))
+        {
             Some(composer) => {
                 composer.controller.widget().present();
                 true
@@ -650,7 +765,11 @@ impl Window {
 
     fn refresh_after_compose(&mut self, sender: &ComponentSender<Self>) {
         self.load_labels(sender);
-        if affects_view(&self.mailbox) && self.query.is_none() && self.page_index == 0 && self.open_thread.is_none() {
+        if affects_view(&self.mailbox)
+            && self.query.is_none()
+            && self.page_index == 0
+            && self.open_thread.is_none()
+        {
             self.load_page(sender, true);
         }
     }
@@ -660,7 +779,14 @@ impl Window {
         let delay = self.config.compose.undo_delay_seconds();
         self.learn(&job.recipients.clone());
         if delay == 0 {
-            self.pending_sends.insert(id, PendingSend { job, timer: None, started: false });
+            self.pending_sends.insert(
+                id,
+                PendingSend {
+                    job,
+                    timer: None,
+                    started: false,
+                },
+            );
             self.toast("Sending…");
             sender.input(WindowInput::SendNow(id));
             return;
@@ -681,7 +807,14 @@ impl Window {
             tokio::time::sleep(Duration::from_secs(u64::from(delay))).await;
             input.emit(WindowInput::SendNow(id));
         });
-        self.pending_sends.insert(id, PendingSend { job, timer: Some(timer), started: false });
+        self.pending_sends.insert(
+            id,
+            PendingSend {
+                job,
+                timer: Some(timer),
+                started: false,
+            },
+        );
     }
 
     fn send_succeeded(&mut self, job_id: u64, sender: &ComponentSender<Self>) {
@@ -824,7 +957,11 @@ impl Window {
             edit: edit.clone(),
             remove,
         });
-        if self.open_thread.as_ref().is_some_and(|open| ids.contains(open)) {
+        if self
+            .open_thread
+            .as_ref()
+            .is_some_and(|open| ids.contains(open))
+        {
             edit.apply_to(&mut self.open_labels);
             self.conversation
                 .emit(ConversationInput::SetThreadLabels(self.open_labels.clone()));
@@ -929,7 +1066,12 @@ impl Window {
     /// Snoozes by archiving now and recording the wake-up time locally (see `models::snooze`).
     /// The local record is written *before* the server call, so a snoozed conversation can
     /// never be archived without a schedule.
-    fn snooze_threads(&mut self, ids: Vec<ThreadId>, until: DateTime<Utc>, sender: &ComponentSender<Self>) {
+    fn snooze_threads(
+        &mut self,
+        ids: Vec<ThreadId>,
+        until: DateTime<Utc>,
+        sender: &ComponentSender<Self>,
+    ) {
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -942,7 +1084,8 @@ impl Window {
         self.save_snoozes();
 
         if !self.is_snoozed_view() {
-            let remove = ThreadAction::Archive.removes_from_view(&self.mailbox, self.query.is_some());
+            let remove =
+                ThreadAction::Archive.removes_from_view(&self.mailbox, self.query.is_some());
             self.inbox.emit(InboxInput::Apply {
                 ids: ids.clone(),
                 action: ThreadAction::Archive,
@@ -978,7 +1121,10 @@ impl Window {
                 .apply_action_to_all(ids.clone(), ThreadAction::Archive)
                 .await;
             match result {
-                Ok(()) => input.emit(WindowInput::SnoozeFinished { ids, result: Ok(()) }),
+                Ok(()) => input.emit(WindowInput::SnoozeFinished {
+                    ids,
+                    result: Ok(()),
+                }),
                 Err(error) if error.is_signed_out() => {
                     input.emit(WindowInput::SessionExpired(error.user_message()))
                 }
@@ -1097,7 +1243,8 @@ impl Window {
             }
             Command::Select => {
                 if list_visible {
-                    self.inbox.emit(InboxInput::Command(InboxCommand::ToggleSelect));
+                    self.inbox
+                        .emit(InboxInput::Command(InboxCommand::ToggleSelect));
                 }
             }
             Command::Back => {
@@ -1108,10 +1255,15 @@ impl Window {
             Command::Star => {
                 if on_conversation {
                     let starred = self.open_labels.iter().any(|l| l.as_str() == "STARRED");
-                    let action = if starred { ThreadAction::Unstar } else { ThreadAction::Star };
+                    let action = if starred {
+                        ThreadAction::Unstar
+                    } else {
+                        ThreadAction::Star
+                    };
                     self.conversation_action(action, sender);
                 } else if list_visible {
-                    self.inbox.emit(InboxInput::Command(InboxCommand::ToggleStar));
+                    self.inbox
+                        .emit(InboxInput::Command(InboxCommand::ToggleStar));
                 }
             }
             Command::Archive
@@ -1129,7 +1281,8 @@ impl Window {
                 if on_conversation {
                     self.conversation_action(action, sender);
                 } else if list_visible {
-                    self.inbox.emit(InboxInput::Command(InboxCommand::Action(action)));
+                    self.inbox
+                        .emit(InboxInput::Command(InboxCommand::Action(action)));
                 }
             }
             Command::Snooze => {
@@ -1206,7 +1359,9 @@ impl Window {
 /// Writes the contacts file off the UI thread; failures only cost completion data.
 fn save_contacts(snapshot: Contacts) {
     relm4::spawn(async move {
-        let result = tokio::task::spawn_blocking(move || store::save(&Config::contacts_path(), &snapshot)).await;
+        let result =
+            tokio::task::spawn_blocking(move || store::save(&Config::contacts_path(), &snapshot))
+                .await;
         if !matches!(result, Ok(Ok(()))) {
             tracing::debug!("could not save the contacts file");
         }
@@ -1244,10 +1399,11 @@ impl SimpleComponent for Window {
             (None, true) => SignInState::Idle,
         };
 
-        let signin = SignIn::builder().launch(signin_state).forward(
-            sender.input_sender(),
-            |SignInOutput::SignInRequested| WindowInput::SignInRequested,
-        );
+        let signin = SignIn::builder()
+            .launch(signin_state)
+            .forward(sender.input_sender(), |SignInOutput::SignInRequested| {
+                WindowInput::SignInRequested
+            });
 
         let header = Header::builder()
             .launch(HeaderInit {
@@ -1271,32 +1427,42 @@ impl SimpleComponent for Window {
                 SidebarOutput::Selected(mailbox) => WindowInput::MailboxSelected(mailbox),
             });
 
-        let inbox = Inbox::builder()
-            .launch(config.inbox.tabs())
-            .forward(sender.input_sender(), |output| match output {
-                InboxOutput::CategoryChanged(category) => WindowInput::CategorySelected(category),
-                InboxOutput::RefreshRequested => WindowInput::Refresh,
-                InboxOutput::OpenThread(id) => WindowInput::OpenThread(id),
-                InboxOutput::Action { ids, action } => WindowInput::Action { ids, action },
-                InboxOutput::Snooze { ids, until } => WindowInput::Snooze { ids, until },
-                InboxOutput::EditLabels { ids, edit } => WindowInput::EditLabels { ids, edit },
-                InboxOutput::CreateLabel { name, ids } => WindowInput::CreateLabel { name, ids },
-                InboxOutput::NextPage => WindowInput::NextPage,
-                InboxOutput::PreviousPage => WindowInput::PreviousPage,
-            });
+        let inbox =
+            Inbox::builder()
+                .launch(config.inbox.tabs())
+                .forward(sender.input_sender(), |output| match output {
+                    InboxOutput::CategoryChanged(category) => {
+                        WindowInput::CategorySelected(category)
+                    }
+                    InboxOutput::RefreshRequested => WindowInput::Refresh,
+                    InboxOutput::OpenThread(id) => WindowInput::OpenThread(id),
+                    InboxOutput::Action { ids, action } => WindowInput::Action { ids, action },
+                    InboxOutput::Snooze { ids, until } => WindowInput::Snooze { ids, until },
+                    InboxOutput::EditLabels { ids, edit } => WindowInput::EditLabels { ids, edit },
+                    InboxOutput::CreateLabel { name, ids } => {
+                        WindowInput::CreateLabel { name, ids }
+                    }
+                    InboxOutput::NextPage => WindowInput::NextPage,
+                    InboxOutput::PreviousPage => WindowInput::PreviousPage,
+                });
 
-        let conversation = ConversationView::builder()
-            .launch(())
-            .forward(sender.input_sender(), |output| match output {
-                ConversationOutput::Back => WindowInput::BackToList,
-                ConversationOutput::Action(action) => WindowInput::ConversationAction(action),
-                ConversationOutput::Snooze(until) => WindowInput::ConversationSnooze(until),
-                ConversationOutput::EditLabels(edit) => WindowInput::ConversationEditLabels(edit),
-                ConversationOutput::CreateLabel(name) => WindowInput::ConversationCreateLabel(name),
-                ConversationOutput::Compose { message_id, action } => {
-                    WindowInput::ComposeFromMessage { message_id, action }
-                }
-            });
+        let conversation =
+            ConversationView::builder()
+                .launch(())
+                .forward(sender.input_sender(), |output| match output {
+                    ConversationOutput::Back => WindowInput::BackToList,
+                    ConversationOutput::Action(action) => WindowInput::ConversationAction(action),
+                    ConversationOutput::Snooze(until) => WindowInput::ConversationSnooze(until),
+                    ConversationOutput::EditLabels(edit) => {
+                        WindowInput::ConversationEditLabels(edit)
+                    }
+                    ConversationOutput::CreateLabel(name) => {
+                        WindowInput::ConversationCreateLabel(name)
+                    }
+                    ConversationOutput::Compose { message_id, action } => {
+                        WindowInput::ComposeFromMessage { message_id, action }
+                    }
+                });
 
         // The settings window; it reports every change as soon as it is made.
         let settings = SettingsWindow::builder()
@@ -1315,7 +1481,9 @@ impl SimpleComponent for Window {
         // Mail page: sidebar | list and conversation. Both sit in a `Paned`; the reading-pane
         // setting decides whether they share the space or take turns.
         conversation.emit(ConversationInput::Clear);
-        conversation.emit(ConversationInput::SetBackVisible(!config.reading_pane.is_split()));
+        conversation.emit(ConversationInput::SetBackVisible(
+            !config.reading_pane.is_split(),
+        ));
         let list_widget = inbox.widget().clone();
         let conversation_widget = conversation.widget().clone();
         let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
@@ -1357,7 +1525,8 @@ impl SimpleComponent for Window {
             let keys = gtk::EventControllerKey::new();
             keys.set_propagation_phase(gtk::PropagationPhase::Capture);
             let pending: Rc<Cell<Option<(char, Instant)>>> = Rc::new(Cell::new(None));
-            let (active, input, window) = (shortcuts_active.clone(), Self::input(&sender), root.clone());
+            let (active, input, window) =
+                (shortcuts_active.clone(), Self::input(&sender), root.clone());
             keys.connect_key_pressed(move |_, key, _, state| {
                 if !active.get() {
                     return glib::Propagation::Proceed;
@@ -1590,15 +1759,20 @@ impl SimpleComponent for Window {
             WindowInput::LabelsLoaded(snapshot) => {
                 self.labels = snapshot.user.clone();
                 self.inbox.emit(InboxInput::SetLabels(self.labels.clone()));
-                self.conversation.emit(ConversationInput::SetLabels(self.labels.clone()));
-                self.settings.emit(SettingsInput::SetLabels(self.labels.clone()));
+                self.conversation
+                    .emit(ConversationInput::SetLabels(self.labels.clone()));
+                self.settings
+                    .emit(SettingsInput::SetLabels(self.labels.clone()));
                 self.sidebar.emit(SidebarInput::SetLabels(snapshot));
             }
             WindowInput::LabelsFailed(message) => {
                 tracing::warn!(%message, "could not load labels");
                 self.toast("Couldn't load your labels");
             }
-            WindowInput::PageLoaded { generation, mut page } => {
+            WindowInput::PageLoaded {
+                generation,
+                mut page,
+            } => {
                 if generation == self.generation {
                     self.learn(&std::mem::take(&mut page.seen));
                     page.start = self.page_index * PAGE_SIZE;
@@ -1606,7 +1780,10 @@ impl SimpleComponent for Window {
                     self.inbox.emit(InboxInput::ShowPage(page));
                 }
             }
-            WindowInput::PageFailed { generation, message } => {
+            WindowInput::PageFailed {
+                generation,
+                message,
+            } => {
                 if generation == self.generation {
                     self.inbox.emit(InboxInput::SetError(message));
                 }
@@ -1647,7 +1824,8 @@ impl SimpleComponent for Window {
                         .map(|m| m.id.clone())
                         .collect();
                     if let Some(session) = self.session.clone() {
-                        let (thread, input) = (conversation.id.as_str().to_owned(), Self::input(&sender));
+                        let (thread, input) =
+                            (conversation.id.as_str().to_owned(), Self::input(&sender));
                         relm4::spawn(async move {
                             let bodies = session.client.get_bodies(wanted).await;
                             input.emit(WindowInput::BodiesLoaded { thread, bodies });
@@ -1684,13 +1862,18 @@ impl SimpleComponent for Window {
                             message.body = Some(body.clone());
                         }
                     }
-                    self.conversation.emit(ConversationInput::SetBodies { thread, bodies });
+                    self.conversation
+                        .emit(ConversationInput::SetBodies { thread, bodies });
                 }
             }
             WindowInput::ComposeFromMessage { message_id, action } => {
                 self.compose_from_message(&message_id, action, &sender);
             }
-            WindowInput::ComposeBodyReady { message_id, action, body } => {
+            WindowInput::ComposeBodyReady {
+                message_id,
+                action,
+                body,
+            } => {
                 if body.is_none() {
                     self.toast("Couldn't load the original message; its text is not quoted.");
                 }
@@ -1699,14 +1882,18 @@ impl SimpleComponent for Window {
                         if body.is_some() {
                             message.body = body;
                         }
-                        let (message, thread, subject) = (message.clone(), shown.id.clone(), shown.subject.clone());
+                        let (message, thread, subject) =
+                            (message.clone(), shown.id.clone(), shown.subject.clone());
                         self.start_compose_from(&message, &thread, &subject, action, &sender);
                     }
                 }
             }
             WindowInput::DraftOpened(result) => match *result {
                 Ok(Some(seed)) => {
-                    let already = seed.ids.as_ref().is_some_and(|ids| self.present_composer_of(&ids.draft_id));
+                    let already = seed
+                        .ids
+                        .as_ref()
+                        .is_some_and(|ids| self.present_composer_of(&ids.draft_id));
                     if !already {
                         self.open_compose(seed, &sender);
                     }
@@ -1718,7 +1905,10 @@ impl SimpleComponent for Window {
                 Err(message) => self.toast(&format!("Couldn't open the draft: {message}")),
             },
             WindowInput::Composer(output) => match output {
-                ComposeOutput::DraftCreated { compose_id, draft_id } => {
+                ComposeOutput::DraftCreated {
+                    compose_id,
+                    draft_id,
+                } => {
                     if let Some(composer) = self.composers.iter_mut().find(|c| c.id == compose_id) {
                         composer.draft_id = Some(draft_id);
                     }
@@ -1742,7 +1932,9 @@ impl SimpleComponent for Window {
                 _ => self.toast("Too late to undo"),
             },
             WindowInput::SendNow(id) => {
-                let (Some(session), Some(pending)) = (self.session.clone(), self.pending_sends.get_mut(&id)) else {
+                let (Some(session), Some(pending)) =
+                    (self.session.clone(), self.pending_sends.get_mut(&id))
+                else {
                     return;
                 };
                 if pending.started {
@@ -1760,7 +1952,9 @@ impl SimpleComponent for Window {
                 SendResult::NotSent(error) if error.is_signed_out() => {
                     self.clear_session(SignInState::Failed(error.user_message()));
                 }
-                SendResult::NotSent(error) => self.send_failed(job_id, &error.user_message(), &sender),
+                SendResult::NotSent(error) => {
+                    self.send_failed(job_id, &error.user_message(), &sender)
+                }
                 SendResult::Unknown(_) => {
                     // Never retry blindly: ask Gmail what happened first.
                     let Some(session) = self.session.clone() else {
@@ -1770,7 +1964,10 @@ impl SimpleComponent for Window {
                         return;
                     };
                     self.toast("Checking whether your message was sent…");
-                    let (draft_id, rfc822_id) = (pending.job.ids.draft_id.clone(), pending.job.rfc822_id.clone());
+                    let (draft_id, rfc822_id) = (
+                        pending.job.ids.draft_id.clone(),
+                        pending.job.rfc822_id.clone(),
+                    );
                     let input = Self::input(&sender);
                     relm4::spawn(async move {
                         let outcome = session.client.confirm_sent(&draft_id, &rfc822_id).await;
@@ -1837,11 +2034,16 @@ impl SimpleComponent for Window {
                             input.emit(WindowInput::SessionExpired(error.user_message()))
                         }
                         // Polling is best effort; try again at the next tick.
-                        Err(error) => tracing::debug!(error = %error.user_message(), "history poll failed"),
+                        Err(error) => {
+                            tracing::debug!(error = %error.user_message(), "history poll failed")
+                        }
                     }
                 });
             }
-            WindowInput::HistoryChecked { changed, history_id } => {
+            WindowInput::HistoryChecked {
+                changed,
+                history_id,
+            } => {
                 if history_id.is_some() {
                     self.history_id = history_id;
                 }
@@ -1880,7 +2082,8 @@ impl SimpleComponent for Window {
                 SettingsOutput::Tab { category, enabled } => {
                     self.config.inbox.set_tab(category, enabled);
                     self.persist();
-                    self.inbox.emit(InboxInput::SetCategories(self.config.inbox.tabs()));
+                    self.inbox
+                        .emit(InboxInput::SetCategories(self.config.inbox.tabs()));
                 }
                 SettingsOutput::Notifications(settings) => {
                     self.config.notifications = settings;
@@ -1975,7 +2178,12 @@ impl SimpleComponent for Window {
                     });
                 });
             }
-            WindowInput::SnoozeWoken { woken, gone, failure, signed_out } => {
+            WindowInput::SnoozeWoken {
+                woken,
+                gone,
+                failure,
+                signed_out,
+            } => {
                 self.waking = false;
                 if signed_out {
                     self.clear_session(SignInState::Failed(failure.unwrap_or_default()));
@@ -1999,7 +2207,10 @@ impl SimpleComponent for Window {
                         let text = if woken.len() == 1 {
                             "A snoozed conversation is back in your inbox".to_owned()
                         } else {
-                            format!("{} snoozed conversations are back in your inbox", woken.len())
+                            format!(
+                                "{} snoozed conversations are back in your inbox",
+                                woken.len()
+                            )
                         };
                         self.toast(&text);
                     } else if self.config.notifications.enabled {
@@ -2019,8 +2230,11 @@ impl SimpleComponent for Window {
                         self.notify_known = Some(known);
                     }
                     Some(known) => {
-                        let notices =
-                            notify::notices(&notify::new_arrivals(known, &threads), settings.content, 3);
+                        let notices = notify::notices(
+                            &notify::new_arrivals(known, &threads),
+                            settings.content,
+                            3,
+                        );
                         notify::remember(known, &threads);
                         // While the window has focus the list refresh is notification enough.
                         if settings.enabled && !self.root.is_active() {
@@ -2044,7 +2258,11 @@ impl SimpleComponent for Window {
     fn update_view(&self, widgets: &mut Self::Widgets, _sender: ComponentSender<Self>) {
         widgets
             .pages
-            .set_visible_child_name(if self.session.is_some() { "mail" } else { "signin" });
+            .set_visible_child_name(if self.session.is_some() {
+                "mail"
+            } else {
+                "signin"
+            });
         self.shortcuts_active.set(self.session.is_some());
 
         // Reading pane: list and conversation share the window, or take turns.
@@ -2059,12 +2277,18 @@ impl SimpleComponent for Window {
                 } else {
                     gtk::Orientation::Horizontal
                 });
-                let total = if below { widgets.paned.height() } else { widgets.paned.width() };
+                let total = if below {
+                    widgets.paned.height()
+                } else {
+                    widgets.paned.width()
+                };
                 widgets.paned.set_position(total * 45 / 100);
             }
         } else {
             widgets.list_widget.set_visible(self.open_thread.is_none());
-            widgets.conversation_widget.set_visible(self.open_thread.is_some());
+            widgets
+                .conversation_widget
+                .set_visible(self.open_thread.is_some());
         }
         widgets.shown_pane = pane;
         widgets.split.set_show_sidebar(self.config.sidebar_visible);
