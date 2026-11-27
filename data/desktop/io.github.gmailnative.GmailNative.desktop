@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Gmail Native
+Comment=A native GTK client for Gmail
+Exec=gmail-native
+Icon=io.github.gmailnative.GmailNative
+Terminal=false
+Categories=Network;Email;GTK;
+StartupWMClass=io.github.gmailnative.GmailNative

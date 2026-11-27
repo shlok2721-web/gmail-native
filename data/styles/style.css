@@ -1,0 +1,324 @@
+/* Gmail Native — application stylesheet.
+ *
+ * Rules:
+ *  - Every custom class is prefixed `gm-` so it can never collide with Adwaita.
+ *  - Colours come from libadwaita named colours, so light/dark and the user's
+ *    accent colour work without any extra code.
+ *  - Row metrics are driven by a density class on the window.
+ */
+
+/* ---------- Header ------------------------------------------------------- */
+
+headerbar.gm-header {
+  min-height: 64px;
+  padding: 0 8px;
+}
+
+.gm-brand {
+  margin-left: 4px;
+}
+
+.gm-brand-logo {
+  color: @accent_color;
+}
+
+.gm-brand-title {
+  font-size: 19px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  color: alpha(@window_fg_color, 0.85);
+}
+
+searchentry.gm-search {
+  min-height: 46px;
+  padding: 0 16px;
+  border-radius: 24px;
+  border: 1px solid transparent;
+  box-shadow: none;
+  background-color: mix(@window_bg_color, @window_fg_color, 0.07);
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+searchentry.gm-search:hover {
+  background-color: mix(@window_bg_color, @window_fg_color, 0.10);
+}
+
+searchentry.gm-search:focus-within {
+  background-color: @view_bg_color;
+  border-color: alpha(@accent_bg_color, 0.55);
+  box-shadow: 0 1px 8px alpha(black, 0.18);
+}
+
+/* ---------- Sidebar ------------------------------------------------------ */
+
+.gm-sidebar {
+  padding: 4px 12px 12px 12px;
+}
+
+button.gm-compose {
+  min-height: 56px;
+  padding: 0 26px 0 20px;
+  margin: 4px 0 8px 4px;
+  border-radius: 18px;
+  font-weight: 600;
+  color: @window_fg_color;
+  background-image: none;
+  background-color: mix(@window_bg_color, @accent_bg_color, 0.30);
+  box-shadow: 0 1px 3px alpha(black, 0.20);
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+
+button.gm-compose:hover {
+  background-color: mix(@window_bg_color, @accent_bg_color, 0.42);
+  box-shadow: 0 2px 6px alpha(black, 0.26);
+}
+
+button.gm-compose:active {
+  background-color: mix(@window_bg_color, @accent_bg_color, 0.50);
+}
+
+list.gm-nav {
+  background: transparent;
+}
+
+list.gm-nav > row {
+  min-height: 38px;
+  padding: 0 16px;
+  margin: 1px 0;
+  border-radius: 19px;
+  color: alpha(@window_fg_color, 0.85);
+}
+
+list.gm-nav > row:hover {
+  background-color: alpha(@window_fg_color, 0.06);
+}
+
+list.gm-nav > row:selected {
+  font-weight: 700;
+  color: @window_fg_color;
+  background-color: mix(@window_bg_color, @accent_bg_color, 0.24);
+}
+
+.gm-nav-icon {
+  opacity: 0.75;
+}
+
+.gm-nav-count {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.gm-nav-heading {
+  margin: 16px 0 6px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: alpha(@window_fg_color, 0.65);
+}
+
+/* ---------- Content card ------------------------------------------------- */
+
+.gm-card {
+  margin: 0 12px 12px 0;
+  border-radius: 18px;
+  background-color: @view_bg_color;
+  box-shadow: 0 0 0 1px alpha(@window_fg_color, 0.07);
+}
+
+.gm-toolbar {
+  padding: 6px 12px;
+  min-height: 44px;
+}
+
+.gm-tabs {
+  border-bottom: 1px solid alpha(@window_fg_color, 0.10);
+}
+
+button.gm-tab {
+  min-height: 50px;
+  padding: 0 16px;
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+  color: alpha(@window_fg_color, 0.65);
+  background-color: transparent;
+  box-shadow: none;
+}
+
+button.gm-tab:hover {
+  background-color: alpha(@window_fg_color, 0.05);
+}
+
+button.gm-tab:checked {
+  color: @accent_color;
+  border-bottom-color: @accent_color;
+  background-color: transparent;
+}
+
+/* ---------- Thread list -------------------------------------------------- */
+
+listview.gm-thread-list {
+  background-color: transparent;
+}
+
+listview.gm-thread-list > row {
+  padding: 0;
+  background-color: transparent;
+}
+
+.gm-thread-row {
+  padding: 0 16px;
+  min-height: 64px;
+  border-bottom: 1px solid alpha(@window_fg_color, 0.07);
+  transition: background-color 120ms ease;
+}
+
+.gm-thread-row:hover {
+  background-color: alpha(@window_fg_color, 0.05);
+}
+
+.gm-thread-row.gm-unread {
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.07);
+}
+
+.gm-thread-row.gm-unread:hover {
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.13);
+}
+
+.gm-sender,
+.gm-subject {
+  font-size: 14px;
+}
+
+.gm-snippet {
+  font-size: 13px;
+  color: alpha(@view_fg_color, 0.62);
+}
+
+.gm-date {
+  font-size: 12px;
+  color: alpha(@view_fg_color, 0.62);
+}
+
+.gm-unread .gm-sender,
+.gm-unread .gm-subject,
+.gm-unread .gm-date {
+  font-weight: 700;
+  color: @view_fg_color;
+}
+
+.gm-star {
+  color: alpha(@view_fg_color, 0.40);
+}
+
+.gm-star.gm-starred {
+  color: #f4b400;
+}
+
+.gm-attachment {
+  color: alpha(@view_fg_color, 0.55);
+}
+
+/* ---------- Density ------------------------------------------------------ */
+
+.gm-density-comfortable .gm-thread-row { min-height: 76px; }
+.gm-density-cozy        .gm-thread-row { min-height: 64px; }
+.gm-density-compact     .gm-thread-row { min-height: 50px; }
+
+.gm-density-compact .gm-snippet { font-size: 12px; }
+
+/* ---------- Conversation ------------------------------------------------- */
+
+.gm-conversation-title {
+  margin: 14px 28px 8px 28px;
+  font-size: 22px;
+  font-weight: 400;
+}
+
+.gm-message {
+  margin: 8px 20px;
+  padding: 16px 20px;
+  border-radius: 14px;
+  border: 1px solid alpha(@view_fg_color, 0.10);
+}
+
+.gm-message.gm-unread {
+  background-color: mix(@view_bg_color, @accent_bg_color, 0.07);
+}
+
+.gm-message-sender {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.gm-message-meta {
+  font-size: 12px;
+  color: alpha(@view_fg_color, 0.62);
+}
+
+.gm-message-snippet {
+  margin: 12px 0 0 54px;
+  font-size: 14px;
+}
+
+.gm-draft-badge {
+  padding: 1px 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: @accent_fg_color;
+  background-color: @accent_bg_color;
+}
+
+/* ---------- Compose -------------------------------------------------------- */
+
+.gm-compose-row {
+  padding: 2px 14px;
+  min-height: 40px;
+}
+
+.gm-compose-label {
+  min-width: 54px;
+  font-size: 13px;
+  color: alpha(@window_fg_color, 0.62);
+}
+
+.gm-compose-entry,
+.gm-compose-entry:focus {
+  box-shadow: none;
+  outline: none;
+  background: none;
+}
+
+.gm-compose-entry.error {
+  color: @error_color;
+}
+
+.gm-compose-body {
+  padding: 12px 16px;
+  font-size: 14px;
+}
+
+.gm-compose-attachments {
+  margin: 4px 14px 10px 14px;
+}
+
+.gm-compose-suggestions row {
+  padding: 6px 12px;
+}
+
+/* ---------- Row actions and bulk bar --------------------------------------- */
+
+.gm-selected-count {
+  margin: 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gm-thread-row button.flat {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+
+.gm-thread-row .gm-star {
+  opacity: 0.9;
+}

@@ -1,0 +1,155 @@
+//! One message of a conversation: header metadata, the plain-text body once it has been
+//! fetched (the snippet until then) and Reply / Reply all / Forward buttons.
+
+use std::rc::Rc;
+
+use chrono::Local;
+use relm4::gtk::prelude::*;
+use relm4::{adw, gtk};
+
+use crate::models::body::human_size;
+use crate::models::draft::ComposeAction;
+use crate::models::message::{Address, MessageMeta};
+use crate::ui::icons::Icon;
+use crate::ui::{icon_button, toggle_class};
+
+/// Called with the message id and what the user asked to do with it.
+pub type OnCompose = Rc<dyn Fn(&str, ComposeAction)>;
+
+pub fn build(message: &MessageMeta, me: &str, on_compose: &OnCompose) -> gtk::Box {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    card.add_css_class("gm-message");
+    toggle_class(&card, "gm-unread", message.unread);
+
+    let sender_name = message
+        .from
+        .as_ref()
+        .map(|a| a.display_name(me))
+        .unwrap_or_else(|| "(unknown sender)".to_owned());
+    let sender_email = message.from.as_ref().map(|a| a.email.as_str());
+
+    let avatar = adw::Avatar::new(40, Some(sender_name.as_str()), true);
+    avatar.set_valign(gtk::Align::Start);
+
+    let name = gtk::Label::new(Some(&sender_name));
+    name.set_xalign(0.0);
+    name.add_css_class("gm-message-sender");
+    if let Some(email) = sender_email {
+        name.set_tooltip_text(Some(email));
+    }
+
+    let recipients = gtk::Label::new(Some(&recipients_line(message, me)));
+    recipients.set_xalign(0.0);
+    recipients.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    recipients.add_css_class("gm-message-meta");
+
+    let names = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    names.set_hexpand(true);
+    names.append(&name);
+    names.append(&recipients);
+
+    let date = gtk::Label::new(Some(
+        &message
+            .sent_at
+            .with_timezone(&Local)
+            .format("%a, %b %-d, %Y, %-I:%M %p")
+            .to_string(),
+    ));
+    date.add_css_class("gm-message-meta");
+    date.set_valign(gtk::Align::Start);
+
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+    header.append(&avatar);
+    header.append(&names);
+    if message.is_draft {
+        let badge = gtk::Label::new(Some("Draft"));
+        badge.add_css_class("gm-draft-badge");
+        badge.set_valign(gtk::Align::Start);
+        header.append(&badge);
+    }
+    header.append(&date);
+    if !message.is_draft {
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        buttons.set_valign(gtk::Align::Start);
+        for (icon, tooltip, action) in [
+            (Icon::Reply, "Reply", ComposeAction::Reply),
+            (Icon::ReplyAll, "Reply all", ComposeAction::ReplyAll),
+            (Icon::Forward, "Forward", ComposeAction::Forward),
+        ] {
+            let button = icon_button(icon, tooltip);
+            let id = message.id.clone();
+            let on_compose = on_compose.clone();
+            button.connect_clicked(move |_| on_compose(&id, action));
+            buttons.append(&button);
+        }
+        header.append(&buttons);
+    }
+
+    // The plain-text body replaces the snippet as soon as it has been fetched.
+    let (text, truncated) = match &message.body {
+        Some(body) if !body.text.is_empty() => (body.text.as_str(), body.truncated),
+        _ => (message.snippet.as_str(), false),
+    };
+    let body = gtk::Label::new(Some(text));
+    body.set_xalign(0.0);
+    body.set_wrap(true);
+    body.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    body.set_selectable(true);
+    body.add_css_class("gm-message-snippet");
+
+    card.append(&header);
+    card.append(&body);
+
+    if truncated {
+        let note = gtk::Label::new(Some("This message is long; the rest is not shown here."));
+        note.set_xalign(0.0);
+        note.add_css_class("gm-message-meta");
+        note.set_margin_start(54);
+        note.set_margin_top(6);
+        card.append(&note);
+    }
+    if let Some(body) = &message.body {
+        if !body.attachments.is_empty() {
+            let list = body
+                .attachments
+                .iter()
+                .map(|a| format!("{} ({})", a.filename, human_size(a.size)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            row.set_margin_start(54);
+            row.set_margin_top(8);
+            row.append(&Icon::Attachment.image());
+            let label = gtk::Label::new(Some(&list));
+            label.set_xalign(0.0);
+            label.set_wrap(true);
+            label.set_selectable(true);
+            label.add_css_class("gm-message-meta");
+            row.append(&label);
+            card.append(&row);
+        }
+    }
+    card
+}
+
+fn recipients_line(message: &MessageMeta, me: &str) -> String {
+    let names = |list: &[Address]| {
+        list.iter()
+            .map(|a| a.display_name(me))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut line = String::new();
+    if !message.to.is_empty() {
+        line.push_str("to ");
+        line.push_str(&names(&message.to));
+    }
+    if !message.cc.is_empty() {
+        if !line.is_empty() {
+            line.push_str(" · ");
+        }
+        line.push_str("cc ");
+        line.push_str(&names(&message.cc));
+    }
+    line
+}

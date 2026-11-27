@@ -1,0 +1,63 @@
+[package]
+name = "gmail-native"
+version = "0.5.0"
+edition = "2021"
+rust-version = "1.98"  # mail-parser 1.x requires 1.98
+description = "A native GTK4 / libadwaita client for Gmail"
+
+[dependencies]
+# UI: GTK4 + libadwaita through Relm4. `gnome_45` enables GTK 4.12 / libadwaita 1.4.
+# Relm4 also provides the tokio runtime used by `relm4::spawn`.
+relm4 = { version = "0.9", features = ["libadwaita", "gnome_45"] }
+
+# Async + HTTP (Gmail REST API only, TLS via rustls, HTTPS enforced in code)
+tokio = { version = "1", features = ["rt", "net", "io-util", "time", "sync"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde_json = "1"
+url = "2"
+bytes = "1"
+
+# OAuth 2.0 Authorization Code + PKCE (implemented directly; small and auditable)
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+
+# Refresh-token storage in the desktop Secret Service (needs libdbus-1 at build time)
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+
+# Domain / persistence helpers
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+thiserror = "2"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# M4: compose, drafts, send.
+#   mail-builder builds the RFC 822 message (RFC 2047 header encoding, MIME tree, no
+#   hostname lookup because we set our own Message-ID); mail-parser decodes received
+#   messages (charsets via `full_encoding`); html2text turns HTML-only bodies and
+#   signatures into plain text; mime_guess names an attachment's content type.
+mail-builder = { version = "2.0.1", default-features = false }
+mail-parser = { version = "1.0.2", features = ["full_encoding"] }
+html2text = "0.17.4"
+mime_guess = "2.0.5"
+
+# Later milestones (not added yet):
+#   M3: rusqlite (SQLite + FTS5)
+#   M6: ammonia, html5ever (HTML email renderer)
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
