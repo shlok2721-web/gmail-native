@@ -56,9 +56,7 @@ fn background_class(raw_color: &str) -> Option<String> {
                 .into_iter()
                 .filter_map(|color| {
                     let hex = color.strip_prefix('#')?;
-                    Some(format!(
-                        ".gm-html-bg-{hex} {{ background-color: {color}; }}"
-                    ))
+                    Some(format!(".gm-html-bg-{hex} {{ background-color: {color}; }}"))
                 })
                 .collect::<Vec<_>>()
                 .join("\n")
@@ -333,7 +331,10 @@ fn append_image(
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("cid:"))
     {
         let cid = &src[4..];
-        let cid = cid.trim().trim_start_matches('<').trim_end_matches('>');
+        let cid = cid
+            .trim()
+            .trim_start_matches('<')
+            .trim_end_matches('>');
         context
             .inline_images
             .iter()
@@ -479,9 +480,7 @@ fn render_inline_nodes(
                     inline.flush(parent, inherited.align.as_deref(), preformatted);
                     let style = inherited.child(tag, attrs);
                     let child_link = if tag == "a" {
-                        attr(attrs, "href")
-                            .and_then(safe_link)
-                            .or_else(|| link.map(str::to_owned))
+                        attr(attrs, "href").and_then(safe_link).or_else(|| link.map(str::to_owned))
                     } else {
                         link.map(str::to_owned)
                     };
@@ -493,9 +492,7 @@ fn render_inline_nodes(
                 } else {
                     let style = inherited.child(tag, attrs);
                     let child_link = if tag == "a" {
-                        attr(attrs, "href")
-                            .and_then(safe_link)
-                            .or_else(|| link.map(str::to_owned))
+                        attr(attrs, "href").and_then(safe_link).or_else(|| link.map(str::to_owned))
                     } else {
                         link.map(str::to_owned)
                     };
@@ -592,9 +589,7 @@ fn collect_preformatted(
         match node {
             Node::Text(text) => inline.push_text(text, inherited, None, true),
             Node::Element { tag, children, .. } if tag == "br" => inline.push_break(),
-            Node::Element { children, .. } => {
-                collect_preformatted(children, inherited, inline, context)
-            }
+            Node::Element { children, .. } => collect_preformatted(children, inherited, inline, context),
         }
     }
 }
@@ -610,12 +605,7 @@ fn render_list(
     apply_background(&list, style);
     let mut number = 1usize;
     for child in children {
-        let Node::Element {
-            tag,
-            attrs,
-            children,
-        } = child
-        else {
+        let Node::Element { tag, attrs, children } = child else {
             continue;
         };
         if tag != "li" {
@@ -654,9 +644,7 @@ fn collect_table_rows<'a>(nodes: &'a [Node], rows: &mut Vec<&'a Node>) {
         }
         match node {
             Node::Element { tag, .. } if tag == "tr" => rows.push(node),
-            Node::Element { tag, children, .. }
-                if matches!(tag.as_str(), "thead" | "tbody" | "tfoot") =>
-            {
+            Node::Element { tag, children, .. } if matches!(tag.as_str(), "thead" | "tbody" | "tfoot") => {
                 collect_table_rows(children, rows);
             }
             _ => {}
@@ -682,23 +670,13 @@ fn render_table(
     grid.add_css_class("gm-html-table");
     apply_background(&grid, style);
     for (row_index, row) in rows.into_iter().enumerate() {
-        let Node::Element {
-            attrs: row_attrs,
-            children,
-            ..
-        } = row
-        else {
+        let Node::Element { attrs: row_attrs, children, .. } = row else {
             continue;
         };
         let row_style = style.child("tr", row_attrs);
         let mut column = 0usize;
         for cell in children {
-            let Node::Element {
-                tag,
-                attrs,
-                children,
-            } = cell
-            else {
+            let Node::Element { tag, attrs, children } = cell else {
                 continue;
             };
             if !matches!(tag.as_str(), "td" | "th") || column >= MAX_TABLE_COLUMNS {
@@ -725,7 +703,13 @@ fn render_table(
             }
             apply_background(&content, &cell_style);
             render_flow(children, &content, &cell_style, None, false, context);
-            grid.attach(&content, column as i32, row_index as i32, span as i32, 1);
+            grid.attach(
+                &content,
+                column as i32,
+                row_index as i32,
+                span as i32,
+                1,
+            );
             column = column.saturating_add(span as usize);
         }
     }
@@ -734,7 +718,11 @@ fn render_table(
 
 /// Renders sanitized HTML into a selectable native widget tree. Invalid/empty HTML returns
 /// `None`, allowing the caller to retain the plain-text fallback.
-pub fn render(html: &str, message_id: &str, inline_images: &[InlineImage]) -> Option<gtk::Widget> {
+pub fn render(
+    html: &str,
+    message_id: &str,
+    inline_images: &[InlineImage],
+) -> Option<gtk::Widget> {
     let safe = super::sanitize::sanitize(html);
     if safe.is_empty() {
         return None;
@@ -747,14 +735,7 @@ pub fn render(html: &str, message_id: &str, inline_images: &[InlineImage]) -> Op
     let mut context = RenderContext::new(message_id, inline_images);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 5);
     body.set_hexpand(true);
-    render_flow(
-        &nodes,
-        &body,
-        &Computed::default(),
-        None,
-        false,
-        &mut context,
-    );
+    render_flow(&nodes, &body, &Computed::default(), None, false, &mut context);
     if let Some(consent) = context.image_loader.finish() {
         consent.add_css_class("gm-image-consent");
         body.append(&consent);

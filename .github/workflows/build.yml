@@ -19,6 +19,9 @@ jobs:
     name: Format, lint, test and build (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # Keep Cargo's generated build directory outside the checked-out repository.
+    env:
+      CARGO_TARGET_DIR: ${{ runner.temp }}/gmail-native-target
 
     steps:
       - name: Check out repository
@@ -101,22 +104,13 @@ jobs:
           APP_NAME="gmail-native"
           DIST_DIR="dist/${APP_NAME}"
 
-          test -x "target/release/${APP_NAME}"
+          test -x "${CARGO_TARGET_DIR}/release/${APP_NAME}"
           mkdir -p "${DIST_DIR}/data"
 
-          install -m 0755 "target/release/${APP_NAME}" "${DIST_DIR}/${APP_NAME}"
+          install -m 0755 "${CARGO_TARGET_DIR}/release/${APP_NAME}" "${DIST_DIR}/${APP_NAME}"
           cp -a data/desktop "${DIST_DIR}/data/"
           cp -a data/icons "${DIST_DIR}/data/"
           cp -a data/styles "${DIST_DIR}/data/"
-
-          cat > "${DIST_DIR}/BUILD-INFO.txt" <<EOF
-          Application: ${APP_NAME}
-          Version: $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          Commit: ${GITHUB_SHA}
-          Workflow run: ${GITHUB_RUN_ID}
-          Target: $(rustc -vV | sed -n 's/^host: //p')
-          Build profile: release
-          EOF
 
           tar -czf "${APP_NAME}-linux-x86_64.tar.gz" -C dist "${APP_NAME}"
 
