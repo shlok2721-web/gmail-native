@@ -212,7 +212,10 @@ fn extract_html(message: &Message<'_>) -> Option<String> {
 }
 
 fn normalise_cid(cid: &str) -> Option<String> {
-    let cid = cid.trim().trim_start_matches('<').trim_end_matches('>');
+    let cid = cid
+        .trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>');
     (!cid.is_empty()).then(|| cid.to_ascii_lowercase())
 }
 
@@ -220,12 +223,7 @@ fn collect_cid_references(nodes: &[crate::mail::html::parse::Node], found: &mut 
     use crate::mail::html::parse::Node;
 
     for node in nodes {
-        let Node::Element {
-            tag,
-            attrs,
-            children,
-        } = node
-        else {
+        let Node::Element { tag, attrs, children } = node else {
             continue;
         };
         if tag.eq_ignore_ascii_case("img") {
@@ -287,7 +285,10 @@ fn attachment_infos(message: &Message<'_>, references: &HashSet<String>) -> Vec<
         .collect()
 }
 
-fn extract_inline_images(message: &Message<'_>, references: &HashSet<String>) -> Vec<InlineImage> {
+fn extract_inline_images(
+    message: &Message<'_>,
+    references: &HashSet<String>,
+) -> Vec<InlineImage> {
     let mut total_bytes = 0usize;
     let mut images = Vec::new();
     for part in message.parts() {
@@ -309,10 +310,7 @@ fn extract_inline_images(message: &Message<'_>, references: &HashSet<String>) ->
             None => content_type.ctype().to_owned(),
         }
         .to_ascii_lowercase();
-        if !matches!(
-            mime.as_str(),
-            "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-        ) {
+        if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp") {
             continue;
         }
         let size = part.decoded_len();

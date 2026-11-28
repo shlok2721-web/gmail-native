@@ -343,7 +343,9 @@ impl Window {
         if let Some(query) = &self.query {
             return cache::view_key_for_search(query);
         }
-        let category = self.is_inbox_view().then_some(self.category.gmail_id());
+        let category = self
+            .is_inbox_view()
+            .then_some(self.category.gmail_id());
         cache::view_key_for_mailbox(
             self.mailbox.gmail_label_id().unwrap_or("ALL_MAIL"),
             category,
@@ -665,12 +667,8 @@ impl Window {
                     let input = callback_input.clone();
                     async move {
                         match stage {
-                            Stage::Cached => {
-                                input.emit(WindowInput::ConversationCached(conversation))
-                            }
-                            Stage::Fresh => {
-                                input.emit(WindowInput::ConversationLoaded(conversation))
-                            }
+                            Stage::Cached => input.emit(WindowInput::ConversationCached(conversation)),
+                            Stage::Fresh => input.emit(WindowInput::ConversationLoaded(conversation)),
                         }
                     }
                 },
@@ -781,9 +779,7 @@ impl Window {
         };
         let (id, input) = (message_id.to_owned(), Self::input(sender));
         relm4::spawn(async move {
-            let body = sync::load_body(&session.db, &session.client, &id)
-                .await
-                .ok();
+            let body = sync::load_body(&session.db, &session.client, &id).await.ok();
             input.emit(WindowInput::ComposeBodyReady {
                 message_id: id,
                 action,
@@ -2098,9 +2094,7 @@ impl SimpleComponent for Window {
                 if self.open_thread.as_ref() == Some(&conversation.id) {
                     // Preserve bodies already displayed from cache / an earlier response
                     // while replacing stale headers with Gmail's current metadata.
-                    if let Some(previous) =
-                        self.shown.as_ref().filter(|old| old.id == conversation.id)
-                    {
+                    if let Some(previous) = self.shown.as_ref().filter(|old| old.id == conversation.id) {
                         for message in &mut conversation.messages {
                             if message.body.is_none() {
                                 if let Some(cached) = previous
@@ -2144,13 +2138,18 @@ impl SimpleComponent for Window {
                         let (thread, input) =
                             (conversation.id.as_str().to_owned(), Self::input(&sender));
                         relm4::spawn(async move {
-                            sync::load_bodies(&session.db, &session.client, wanted, |bodies| {
-                                input.emit(WindowInput::BodiesLoaded {
-                                    thread: thread.clone(),
-                                    bodies,
-                                });
-                                std::future::ready(())
-                            })
+                            sync::load_bodies(
+                                &session.db,
+                                &session.client,
+                                wanted,
+                                |bodies| {
+                                    input.emit(WindowInput::BodiesLoaded {
+                                        thread: thread.clone(),
+                                        bodies,
+                                    });
+                                    std::future::ready(())
+                                },
+                            )
                             .await;
                         });
                     }
@@ -2364,8 +2363,7 @@ impl SimpleComponent for Window {
                 let input = Self::input(&sender);
                 if self.page_index == 0 && !self.is_snoozed_view() {
                     let category = self.is_inbox_view().then_some(self.category);
-                    let query =
-                        ThreadQuery::for_view(&self.mailbox, category, self.query.as_deref());
+                    let query = ThreadQuery::for_view(&self.mailbox, category, self.query.as_deref());
                     if sync::is_cacheable(&query) {
                         let generation = self.generation;
                         let key = self.view_key();

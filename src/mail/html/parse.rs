@@ -62,7 +62,9 @@ fn project(handle: &Handle, depth: usize, count: &mut usize) -> Option<Node> {
 
 fn flatten_wrappers(node: Node, out: &mut Vec<Node>) {
     match node {
-        Node::Element { tag, children, .. } if matches!(tag.as_str(), "html" | "head" | "body") => {
+        Node::Element { tag, children, .. }
+            if matches!(tag.as_str(), "html" | "head" | "body") =>
+        {
             for child in children {
                 flatten_wrappers(child, out);
             }
