@@ -219,8 +219,7 @@ impl Config {
         let client_id = non_empty_env("GMAIL_NATIVE_CLIENT_ID")?;
         Some(OAuthClient {
             client_id: client_id.trim().to_owned(),
-            client_secret: non_empty_env("GMAIL_NATIVE_CLIENT_SECRET")
-                .map(|s| s.trim().to_owned()),
+            client_secret: non_empty_env("GMAIL_NATIVE_CLIENT_SECRET").map(|s| s.trim().to_owned()),
         })
     }
 

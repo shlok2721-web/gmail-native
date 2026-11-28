@@ -5,7 +5,6 @@
 //! window does the saving, this component only validates the shape of the input.
 
 use relm4::adw::prelude::*;
-use relm4::gtk::prelude::*;
 use relm4::prelude::*;
 use relm4::{adw, gtk};
 
@@ -104,7 +103,9 @@ impl SimpleComponent for SignIn {
         let change_client = gtk::Button::with_label("Use a different OAuth client…");
         change_client.add_css_class("flat");
         change_client.set_halign(gtk::Align::Center);
-        change_client.set_tooltip_text(Some("Replace the Google OAuth client stored in the keyring"));
+        change_client.set_tooltip_text(Some(
+            "Replace the Google OAuth client stored in the keyring",
+        ));
         {
             let sender = sender.clone();
             change_client.connect_clicked(move |_| {
@@ -146,19 +147,17 @@ impl SimpleComponent for SignIn {
             let sender = sender.clone();
             let (id_row, secret_row) = (client_id.clone(), client_secret.clone());
             let save_error = error.clone();
-            let submit = move || {
-                match credential_store::validate(
-                    id_row.text().as_str(),
-                    secret_row.text().as_str(),
-                ) {
-                    Ok(client) => {
-                        save_error.set_visible(false);
-                        let _ = sender.output(SignInOutput::SaveClient(client));
-                    }
-                    Err(message) => {
-                        save_error.set_label(&message);
-                        save_error.set_visible(true);
-                    }
+            let submit = move || match credential_store::validate(
+                id_row.text().as_str(),
+                secret_row.text().as_str(),
+            ) {
+                Ok(client) => {
+                    save_error.set_visible(false);
+                    let _ = sender.output(SignInOutput::SaveClient(client));
+                }
+                Err(message) => {
+                    save_error.set_label(&message);
+                    save_error.set_visible(true);
                 }
             };
             let submit = std::rc::Rc::new(submit);

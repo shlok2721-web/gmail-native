@@ -205,16 +205,17 @@ mod tests {
     fn decode_rejects_garbage_and_blank_ids() {
         assert_eq!(decode("not json"), None);
         assert_eq!(decode(r#"{"client_id":"  ","client_secret":"x"}"#), None);
-        assert_eq!(decode(r#"{"client_id":"a.apps.googleusercontent.com"}"#).unwrap().client_secret, None);
+        assert_eq!(
+            decode(r#"{"client_id":"a.apps.googleusercontent.com"}"#)
+                .unwrap()
+                .client_secret,
+            None
+        );
     }
 
     #[test]
     fn validate_trims_and_checks_the_shape() {
-        let ok = validate(
-            "  123-abc.apps.googleusercontent.com\n",
-            " GOCSPX-xyz ",
-        )
-        .unwrap();
+        let ok = validate("  123-abc.apps.googleusercontent.com\n", " GOCSPX-xyz ").unwrap();
         assert_eq!(ok.client_id, "123-abc.apps.googleusercontent.com");
         assert_eq!(ok.client_secret.as_deref(), Some("GOCSPX-xyz"));
 
@@ -228,12 +229,22 @@ mod tests {
     #[test]
     fn precedence_is_environment_then_keyring_then_file() {
         let (e, k, f) = (client("e", None), client("k", None), client("f", None));
-        let pick = |env: Option<&OAuthClient>, st: Option<&OAuthClient>, fi: Option<&OAuthClient>| {
-            choose(env.cloned(), st.cloned(), fi.cloned()).map(|(c, s)| (c.client_id, s))
-        };
-        assert_eq!(pick(Some(&e), Some(&k), Some(&f)), Some(("e".into(), ClientSource::Environment)));
-        assert_eq!(pick(None, Some(&k), Some(&f)), Some(("k".into(), ClientSource::Keyring)));
-        assert_eq!(pick(None, None, Some(&f)), Some(("f".into(), ClientSource::ConfigFile)));
+        let pick =
+            |env: Option<&OAuthClient>, st: Option<&OAuthClient>, fi: Option<&OAuthClient>| {
+                choose(env.cloned(), st.cloned(), fi.cloned()).map(|(c, s)| (c.client_id, s))
+            };
+        assert_eq!(
+            pick(Some(&e), Some(&k), Some(&f)),
+            Some(("e".into(), ClientSource::Environment))
+        );
+        assert_eq!(
+            pick(None, Some(&k), Some(&f)),
+            Some(("k".into(), ClientSource::Keyring))
+        );
+        assert_eq!(
+            pick(None, None, Some(&f)),
+            Some(("f".into(), ClientSource::ConfigFile))
+        );
         assert_eq!(pick(None, None, None), None);
     }
 }

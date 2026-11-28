@@ -29,7 +29,7 @@ pub fn identities_from(resources: Vec<SendAsResource>) -> Vec<SendAs> {
         .filter(|r| {
             r.verification_status
                 .as_deref()
-                .map_or(true, |s| s == "accepted")
+                .is_none_or(|s| s == "accepted")
         })
         .map(|r| {
             (

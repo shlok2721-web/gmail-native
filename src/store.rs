@@ -136,7 +136,10 @@ mod tests {
         let target = path.with_file_name("a.bin");
         write_download(&target, b"abc").unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"abc");
-        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

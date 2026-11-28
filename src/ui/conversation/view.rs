@@ -359,14 +359,12 @@ impl SimpleComponent for ConversationView {
                     widgets.messages.remove(&child);
                 }
                 for message in &conversation.messages {
-                    widgets
-                        .messages
-                        .append(&message_card::build(
-                            message,
-                            me,
-                            &widgets.on_compose,
-                            &widgets.on_download,
-                        ));
+                    widgets.messages.append(&message_card::build(
+                        message,
+                        me,
+                        &widgets.on_compose,
+                        &widgets.on_download,
+                    ));
                 }
                 *widgets.last_message.borrow_mut() =
                     conversation.messages.last().map(|m| m.id.clone());

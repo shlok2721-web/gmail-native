@@ -100,7 +100,9 @@ impl Bucket {
             self.tokens -= cost;
             None
         } else {
-            Some(Duration::from_secs_f64((cost - self.tokens) / self.per_second))
+            Some(Duration::from_secs_f64(
+                (cost - self.tokens) / self.per_second,
+            ))
         }
     }
 }
@@ -146,8 +148,18 @@ mod tests {
     fn costs_follow_the_method_table() {
         let c = |m: Method, p: &str, q: &[(&str, &str)]| quota_cost(&m, p, q);
         assert_eq!(c(Method::GET, "/users/me/threads", &[]), 10);
-        assert_eq!(c(Method::GET, "/users/me/threads/abc", &[("format", "metadata")]), 40);
-        assert_eq!(c(Method::GET, "/users/me/threads/abc", &[("format", "full")]), 120);
+        assert_eq!(
+            c(
+                Method::GET,
+                "/users/me/threads/abc",
+                &[("format", "metadata")]
+            ),
+            40
+        );
+        assert_eq!(
+            c(Method::GET, "/users/me/threads/abc", &[("format", "full")]),
+            120
+        );
         assert_eq!(c(Method::POST, "/users/me/threads/abc/modify", &[]), 10);
         assert_eq!(c(Method::POST, "/users/me/threads/abc/trash", &[]), 20);
         assert_eq!(c(Method::GET, "/users/me/messages/abc", &[]), 5);

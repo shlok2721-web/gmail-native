@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
 use relm4::adw::prelude::*;
-use relm4::gtk::prelude::*;
 use relm4::gtk::{gdk, gio, glib};
 use relm4::prelude::*;
 use relm4::{adw, gtk, Controller, Sender};
@@ -1473,16 +1472,17 @@ impl SimpleComponent for Window {
             });
         }
 
-        let signin = SignIn::builder()
-            .launch(signin_state)
-            .forward(sender.input_sender(), |output| match output {
-                SignInOutput::SignInRequested => WindowInput::SignInRequested,
-                SignInOutput::SaveClient(client) => WindowInput::OAuthSaveRequested(client),
-                SignInOutput::ChangeClient => WindowInput::OAuthChangeRequested,
-                SignInOutput::CancelSetup => WindowInput::OAuthSetupCancelled,
-                SignInOutput::ForgetClient => WindowInput::OAuthForgetRequested,
-                SignInOutput::OpenConsole => WindowInput::OpenConsole,
-            });
+        let signin =
+            SignIn::builder()
+                .launch(signin_state)
+                .forward(sender.input_sender(), |output| match output {
+                    SignInOutput::SignInRequested => WindowInput::SignInRequested,
+                    SignInOutput::SaveClient(client) => WindowInput::OAuthSaveRequested(client),
+                    SignInOutput::ChangeClient => WindowInput::OAuthChangeRequested,
+                    SignInOutput::CancelSetup => WindowInput::OAuthSetupCancelled,
+                    SignInOutput::ForgetClient => WindowInput::OAuthForgetRequested,
+                    SignInOutput::OpenConsole => WindowInput::OpenConsole,
+                });
 
         let header = Header::builder()
             .launch(HeaderInit {
@@ -1767,7 +1767,9 @@ impl SimpleComponent for Window {
                 if resolved.keyring_problem.is_some() {
                     tracing::warn!("keyring unavailable at start-up");
                     if resolved.client.is_some() {
-                        self.toast("The system keyring is unavailable; saved sign-in may not work.");
+                        self.toast(
+                            "The system keyring is unavailable; saved sign-in may not work.",
+                        );
                     }
                 }
                 self.oauth = resolved.client.clone();
@@ -1790,7 +1792,9 @@ impl SimpleComponent for Window {
                 relm4::spawn(async move {
                     match credential_store::save(&client).await {
                         Ok(()) => input.emit(WindowInput::OAuthSaved(client)),
-                        Err(error) => input.emit(WindowInput::OAuthSaveFailed(error.user_message())),
+                        Err(error) => {
+                            input.emit(WindowInput::OAuthSaveFailed(error.user_message()))
+                        }
                     }
                 });
             }

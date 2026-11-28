@@ -396,7 +396,10 @@ JVBERi0xLjQK\r\n\
     #[test]
     fn huge_text_is_clamped() {
         let mut raw = b"Subject: big\r\nContent-Type: text/plain\r\n\r\n".to_vec();
-        raw.extend(std::iter::repeat(b'x').take(crate::models::body::MAX_BODY_CHARS + 100));
+        raw.extend(std::iter::repeat_n(
+            b'x',
+            crate::models::body::MAX_BODY_CHARS + 100,
+        ));
         let body = parse_message(&raw).unwrap();
         assert!(body.truncated);
         assert_eq!(
