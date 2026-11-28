@@ -1759,6 +1759,11 @@ impl SimpleComponent for Window {
             // ---- authentication ----
             WindowInput::SignInRequested => self.start_sign_in(&sender),
             WindowInput::OAuthResolved(resolved) => {
+                tracing::debug!(
+                    source = ?resolved.source,
+                    migrated = resolved.migrated,
+                    "resolved OAuth client credentials"
+                );
                 if resolved.scrub_config_file {
                     // The keyring holds the credentials now; drop the plain-text copy.
                     self.config.oauth = OAuthSettings::default();
