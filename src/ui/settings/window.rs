@@ -10,7 +10,9 @@ use relm4::adw::prelude::*;
 use relm4::prelude::*;
 use relm4::{adw, gtk};
 
-use crate::config::{ColorSchemePref, Config, Density, ReadingPane, CACHE_SIZE_CHOICES, UNDO_DELAYS};
+use crate::config::{
+    ColorSchemePref, Config, Density, ReadingPane, CACHE_SIZE_CHOICES, UNDO_DELAYS,
+};
 use crate::models::label::{validate_label_name, Category, Label, LabelId};
 use crate::models::notify::{NotifyContent, NotifyScope, NotifySettings};
 use crate::ui::icon_button;

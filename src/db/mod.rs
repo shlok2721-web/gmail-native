@@ -94,7 +94,9 @@ impl CacheDb {
     {
         let inner = self.inner.clone();
         tokio::task::spawn_blocking(move || {
-            let conn = inner.lock().map_err(|_| AppError::Db("cache lock poisoned".to_owned()))?;
+            let conn = inner
+                .lock()
+                .map_err(|_| AppError::Db("cache lock poisoned".to_owned()))?;
             work(&conn)
         })
         .await

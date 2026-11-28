@@ -11,10 +11,48 @@ use ammonia::{Builder, UrlRelative};
 use crate::models::body::MAX_HTML_BYTES;
 
 const ALLOWED_TAGS: &[&str] = &[
-    "p", "br", "div", "span", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li",
-    "blockquote", "pre", "code", "tt", "a", "img", "b", "strong", "i", "em", "u", "s",
-    "strike", "del", "small", "big", "sub", "sup", "center", "font", "hr", "table",
-    "thead", "tbody", "tfoot", "tr", "td", "th", "caption",
+    "p",
+    "br",
+    "div",
+    "span",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "li",
+    "blockquote",
+    "pre",
+    "code",
+    "tt",
+    "a",
+    "img",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "u",
+    "s",
+    "strike",
+    "del",
+    "small",
+    "big",
+    "sub",
+    "sup",
+    "center",
+    "font",
+    "hr",
+    "table",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "td",
+    "th",
+    "caption",
 ];
 
 /// Returns HTML with a deliberately small, email-oriented subset of markup.
@@ -28,7 +66,9 @@ pub fn sanitize(raw: &str) -> String {
     attributes.insert("a", ["href", "title"].into_iter().collect());
     attributes.insert(
         "img",
-        ["src", "alt", "width", "height", "title"].into_iter().collect(),
+        ["src", "alt", "width", "height", "title"]
+            .into_iter()
+            .collect(),
     );
     attributes.insert(
         "td",
@@ -42,10 +82,7 @@ pub fn sanitize(raw: &str) -> String {
             .into_iter()
             .collect(),
     );
-    attributes.insert(
-        "table",
-        ["bgcolor", "align", "width"].into_iter().collect(),
-    );
+    attributes.insert("table", ["bgcolor", "align", "width"].into_iter().collect());
     attributes.insert("tr", ["bgcolor", "align", "width"].into_iter().collect());
     attributes.insert("font", ["color", "size"].into_iter().collect());
     for tag in ["p", "div", "h1", "h2", "h3", "h4", "h5", "h6"] {
@@ -166,9 +203,8 @@ mod tests {
 
     #[test]
     fn is_idempotent_for_its_own_output() {
-        let once = sanitize(
-            "<p><strong>hello</strong> <a href=\"https://example.org\">world</a></p>",
-        );
+        let once =
+            sanitize("<p><strong>hello</strong> <a href=\"https://example.org\">world</a></p>");
         assert_eq!(sanitize(&once), once);
     }
 
