@@ -59,7 +59,11 @@ pub fn is_cacheable(query: &ThreadQuery) -> bool {
 /// query asks for, and is not in Spam/Trash unless the view is Spam or Trash itself.
 /// Only meaningful for [`is_cacheable`] queries.
 pub fn belongs_to_view(query: &ThreadQuery, thread: &ThreadSummary) -> bool {
-    if !query.label_ids.iter().all(|wanted| thread.has_label(wanted)) {
+    if !query
+        .label_ids
+        .iter()
+        .all(|wanted| thread.has_label(wanted))
+    {
         return false;
     }
     query.include_spam_trash || !(thread.has_label("SPAM") || thread.has_label("TRASH"))
@@ -257,7 +261,8 @@ pub async fn apply_incremental_sync(
         let key = view_key.to_owned();
         match best_effort(
             "reading the cached view",
-            db.run(move |conn| cache::cached_page(conn, &key, keep_n)).await,
+            db.run(move |conn| cache::cached_page(conn, &key, keep_n))
+                .await,
         ) {
             Some(page) => page,
             None => return Ok(IncrementalOutcome::NeedsFullResync),
@@ -321,7 +326,8 @@ pub async fn persist_view_history_id(db: &CacheDb, view_key: &str, history_id: O
     let key = view_history_key(view_key);
     best_effort(
         "saving a view history id",
-        db.run(move |conn| cache::set_sync_value(conn, &key, &id)).await,
+        db.run(move |conn| cache::set_sync_value(conn, &key, &id))
+            .await,
     );
 }
 
@@ -372,7 +378,8 @@ where
         let id = id.clone();
         let cached = best_effort(
             "reading a cached conversation",
-            db.run(move |conn| cache::cached_conversation(conn, &id)).await,
+            db.run(move |conn| cache::cached_conversation(conn, &id))
+                .await,
         )
         .flatten();
         if let Some(cached) = cached {
@@ -465,10 +472,7 @@ pub async fn load_bodies<F, Fut>(
         if needs_images(&body.html) {
             to_fetch.push(id.clone());
         }
-        shown.push((
-            id,
-            cached_to_body(body.text, body.html, body.attachments),
-        ));
+        shown.push((id, cached_to_body(body.text, body.html, body.attachments)));
     }
     to_fetch.extend(ids.into_iter().filter(|id| !have.contains(id)));
 
@@ -553,7 +557,10 @@ mod tests {
             unread: false,
             starred: false,
             has_attachment: false,
-            label_ids: labels.iter().map(|l| LabelId::new((*l).to_owned())).collect(),
+            label_ids: labels
+                .iter()
+                .map(|l| LabelId::new((*l).to_owned()))
+                .collect(),
             snoozed_until: None,
         }
     }
@@ -609,7 +616,10 @@ mod tests {
 
     #[test]
     fn assembling_replaces_cached_rows_in_place_and_drops_unknown_ids() {
-        let ids: Vec<String> = ["a", "b", "c", "d"].iter().map(|s| (*s).to_owned()).collect();
+        let ids: Vec<String> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
         let cached: HashMap<_, _> = ["a", "b", "x"]
             .iter()
             .map(|id| ((*id).to_owned(), thread(id, &["INBOX"])))
@@ -630,8 +640,12 @@ mod tests {
     fn a_cached_body_with_inline_images_is_refetched() {
         assert!(needs_images(&Some("<img src=\"cid:logo\">".to_owned())));
         assert!(needs_images(&Some("<img src=\"CID:logo\">".to_owned())));
-        assert!(!needs_images(&Some("<p>the text says cid:logo</p>".to_owned())));
-        assert!(!needs_images(&Some("<a href=\"https://example.org/cid:logo\">link</a>".to_owned())));
+        assert!(!needs_images(&Some(
+            "<p>the text says cid:logo</p>".to_owned()
+        )));
+        assert!(!needs_images(&Some(
+            "<a href=\"https://example.org/cid:logo\">link</a>".to_owned()
+        )));
         assert!(!needs_images(&Some("<p>hello</p>".to_owned())));
         assert!(!needs_images(&None));
     }

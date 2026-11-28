@@ -309,7 +309,10 @@ fn upsert_message_meta(
 /// entirely without) a network round trip. Bodies come back as `None` here even if
 /// cached — callers pair this with [`cached_body`] per message, since a conversation can
 /// be shown before every body has been fetched.
-pub fn cached_conversation(conn: &Connection, thread_id: &ThreadId) -> Result<Option<Conversation>> {
+pub fn cached_conversation(
+    conn: &Connection,
+    thread_id: &ThreadId,
+) -> Result<Option<Conversation>> {
     let subject: Option<String> = conn
         .query_row(
             "SELECT subject FROM threads WHERE id = ?1",
@@ -478,7 +481,7 @@ pub const HISTORY_ID_KEY: &str = "history_id";
 /// search bar still uses for anything not already local.
 #[expect(
     dead_code,
-    reason = "reserved for the offline-search UI; the current search remains Gmail-backed",
+    reason = "reserved for the offline-search UI; the current search remains Gmail-backed"
 )]
 pub fn search_cached(conn: &Connection, query: &str, limit: u32) -> Result<Vec<ThreadId>> {
     let mut stmt = conn.prepare(
@@ -492,9 +495,7 @@ pub fn search_cached(conn: &Connection, query: &str, limit: u32) -> Result<Vec<T
          LIMIT ?2",
     )?;
     let ids = stmt
-        .query_map(params![query, limit as i64], |row| {
-            row.get::<_, String>(0)
-        })?
+        .query_map(params![query, limit as i64], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .map(ThreadId::new)
@@ -507,7 +508,7 @@ pub fn search_cached(conn: &Connection, query: &str, limit: u32) -> Result<Vec<T
 /// Gmail's own search is always the fallback.
 #[expect(
     dead_code,
-    reason = "reserved for the offline-search UI; the current search remains Gmail-backed",
+    reason = "reserved for the offline-search UI; the current search remains Gmail-backed"
 )]
 pub fn safe_search_cached(conn: &Connection, raw_query: &str, limit: u32) -> Vec<ThreadId> {
     let escaped = format!("\"{}\"", raw_query.replace('"', "\"\""));
