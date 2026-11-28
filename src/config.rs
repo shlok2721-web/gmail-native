@@ -145,14 +145,30 @@ impl ComposeSettings {
     }
 }
 
-/// Bring-your-own Google Cloud project (OAuth client of type "Desktop app").
-/// For installed apps Google does not treat the client secret as confidential.
-/// `GMAIL_NATIVE_CLIENT_ID` / `GMAIL_NATIVE_CLIENT_SECRET` override these values.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// Legacy, read-only home of the Google OAuth client (type "Desktop app").
+///
+/// The app now keeps the client in the Secret Service (see
+/// `gmail::credential_store`). A `[oauth]` section found here is still honoured, moved
+/// into the keyring on first start, and no longer written back (`skip_serializing_if`),
+/// so the secret leaves the disk. `GMAIL_NATIVE_CLIENT_ID` / `GMAIL_NATIVE_CLIENT_SECRET`
+/// override everything and are never stored anywhere.
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OAuthSettings {
     pub client_id: String,
     pub client_secret: String,
+}
+
+impl OAuthSettings {
+    pub fn is_empty(&self) -> bool {
+        self.client_id.trim().is_empty() && self.client_secret.trim().is_empty()
+    }
+}
+
+impl std::fmt::Debug for OAuthSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OAuthSettings(<redacted>)")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -164,6 +180,8 @@ pub struct Config {
     /// Email of the last signed-in account. The refresh token itself lives only
     /// in the Secret Service, never in this file.
     pub account: Option<String>,
+    /// Legacy plain-text client (see [`OAuthSettings`]); never serialised any more.
+    #[serde(skip_serializing_if = "OAuthSettings::is_empty")]
     pub oauth: OAuthSettings,
     pub compose: ComposeSettings,
     pub reading_pane: ReadingPane,
@@ -196,19 +214,26 @@ fn non_empty_env(name: &str) -> Option<String> {
 }
 
 impl Config {
-    /// The OAuth client to use, or `None` when none is configured yet.
-    pub fn oauth_client(&self) -> Option<OAuthClient> {
-        let client_id = non_empty_env("GMAIL_NATIVE_CLIENT_ID")
-            .unwrap_or_else(|| self.oauth.client_id.trim().to_owned());
+    /// Client from `GMAIL_NATIVE_CLIENT_ID` / `GMAIL_NATIVE_CLIENT_SECRET`, if both are set.
+    pub fn env_oauth_client() -> Option<OAuthClient> {
+        let client_id = non_empty_env("GMAIL_NATIVE_CLIENT_ID")?;
+        Some(OAuthClient {
+            client_id: client_id.trim().to_owned(),
+            client_secret: non_empty_env("GMAIL_NATIVE_CLIENT_SECRET")
+                .map(|s| s.trim().to_owned()),
+        })
+    }
+
+    /// Client from a legacy `[oauth]` section of `config.toml`, if present.
+    pub fn file_oauth_client(&self) -> Option<OAuthClient> {
+        let client_id = self.oauth.client_id.trim();
         if client_id.is_empty() {
             return None;
         }
-        let client_secret = non_empty_env("GMAIL_NATIVE_CLIENT_SECRET")
-            .or_else(|| Some(self.oauth.client_secret.trim().to_owned()))
-            .filter(|s| !s.is_empty());
+        let secret = self.oauth.client_secret.trim();
         Some(OAuthClient {
-            client_id,
-            client_secret,
+            client_id: client_id.to_owned(),
+            client_secret: (!secret.is_empty()).then(|| secret.to_owned()),
         })
     }
 
@@ -262,5 +287,34 @@ impl Config {
         fs::write(&tmp, toml::to_string_pretty(self)?)?;
         fs::rename(&tmp, &path)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_legacy_oauth_section_is_read_but_never_written_back() {
+        let config: Config = toml::from_str(
+            "[oauth]\nclient_id = \"a.apps.googleusercontent.com\"\nclient_secret = \"s\"\n",
+        )
+        .unwrap();
+        let client = config.file_oauth_client().unwrap();
+        assert_eq!(client.client_secret.as_deref(), Some("s"));
+
+        let mut scrubbed = config.clone();
+        scrubbed.oauth = OAuthSettings::default();
+        let text = toml::to_string_pretty(&scrubbed).unwrap();
+        assert!(!text.contains("oauth"));
+        assert!(!text.contains("client_secret"));
+        assert!(scrubbed.file_oauth_client().is_none());
+    }
+
+    #[test]
+    fn debug_output_hides_the_legacy_secret() {
+        let mut config = Config::default();
+        config.oauth.client_secret = "topsecret".to_owned();
+        assert!(!format!("{config:?}").contains("topsecret"));
     }
 }

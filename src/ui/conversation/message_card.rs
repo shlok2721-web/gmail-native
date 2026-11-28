@@ -15,8 +15,15 @@ use crate::ui::{icon_button, toggle_class};
 
 /// Called with the message id and what the user asked to do with it.
 pub type OnCompose = Rc<dyn Fn(&str, ComposeAction)>;
+/// Called with the message id, the attachment's position and its file name.
+pub type OnDownload = Rc<dyn Fn(&str, usize, &str)>;
 
-pub fn build(message: &MessageMeta, me: &str, on_compose: &OnCompose) -> gtk::Box {
+pub fn build(
+    message: &MessageMeta,
+    me: &str,
+    on_compose: &OnCompose,
+    on_download: &OnDownload,
+) -> gtk::Box {
     let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
     card.add_css_class("gm-message");
     toggle_class(&card, "gm-unread", message.unread);
@@ -110,23 +117,43 @@ pub fn build(message: &MessageMeta, me: &str, on_compose: &OnCompose) -> gtk::Bo
     }
     if let Some(body) = &message.body {
         if !body.attachments.is_empty() {
-            let list = body
-                .attachments
-                .iter()
-                .map(|a| format!("{} ({})", a.filename, human_size(a.size)))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            row.set_margin_start(54);
-            row.set_margin_top(8);
-            row.append(&Icon::Attachment.image());
-            let label = gtk::Label::new(Some(&list));
-            label.set_xalign(0.0);
-            label.set_wrap(true);
-            label.set_selectable(true);
-            label.add_css_class("gm-message-meta");
-            row.append(&label);
-            card.append(&row);
+            let list = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            list.set_margin_start(54);
+            list.set_margin_top(8);
+            list.add_css_class("gm-attachments");
+            for attachment in &body.attachments {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                row.add_css_class("gm-attachment-row");
+                row.append(&Icon::Attachment.image());
+
+                let label = gtk::Label::new(Some(&format!(
+                    "{} ({})",
+                    attachment.filename,
+                    human_size(attachment.size)
+                )));
+                label.set_xalign(0.0);
+                label.set_hexpand(true);
+                label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                label.set_selectable(true);
+                label.add_css_class("gm-message-meta");
+                row.append(&label);
+
+                let save = icon_button(Icon::Download, "Save attachment…");
+                save.update_property(&[gtk::accessible::Property::Label(&format!(
+                    "Save {}",
+                    attachment.filename
+                ))]);
+                let (id, index, name) = (
+                    message.id.clone(),
+                    attachment.index,
+                    attachment.filename.clone(),
+                );
+                let on_download = on_download.clone();
+                save.connect_clicked(move |_| on_download(&id, index, &name));
+                row.append(&save);
+                list.append(&row);
+            }
+            card.append(&list);
         }
     }
     card

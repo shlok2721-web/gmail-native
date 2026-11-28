@@ -187,7 +187,7 @@ fn address_list(list: Option<mail_parser::AddressList<'_>>) -> Vec<Address> {
         .collect()
 }
 
-fn attachment_name(part: &mail_parser::MessagePart<'_>) -> String {
+pub(super) fn attachment_name(part: &mail_parser::MessagePart<'_>) -> String {
     part.attachment_name()
         .map(sanitize_filename)
         .unwrap_or_else(|| "attachment".to_owned())
@@ -200,7 +200,9 @@ pub fn parse_message(raw: &[u8]) -> Option<MessageBody> {
     let truncated = clamp_text(&mut text);
     let attachments = message
         .attachments()
-        .map(|part| AttachmentInfo {
+        .enumerate()
+        .map(|(index, part)| AttachmentInfo {
+            index,
             filename: attachment_name(&part),
             size: part.decoded_len(),
         })

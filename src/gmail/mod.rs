@@ -6,13 +6,16 @@
 //! always over HTTPS. Compose, drafts and sending add no new host.
 
 pub mod actions;
+pub mod attachments;
 pub mod auth;
 pub mod bodies;
 pub mod client;
+pub mod credential_store;
 pub mod drafts;
 pub mod labels;
 pub mod mime;
 pub mod models;
+pub mod quota;
 pub mod send;
 pub mod sendas;
 pub mod threads;

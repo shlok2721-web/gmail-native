@@ -1,10 +1,16 @@
 //! Welcome / sign-in page, also used while restoring a saved session.
+//!
+//! When no Google OAuth client is known yet, the page turns into a short setup form. The
+//! client ID and secret typed there go straight to the Secret Service (GNOME Keyring); the
+//! window does the saving, this component only validates the shape of the input.
 
+use relm4::adw::prelude::*;
 use relm4::gtk::prelude::*;
 use relm4::prelude::*;
 use relm4::{adw, gtk};
 
-use crate::config::Config;
+use crate::gmail::auth::OAuthClient;
+use crate::gmail::credential_store;
 use crate::ui::icons::Icon;
 
 pub struct SignIn {
@@ -17,8 +23,12 @@ pub enum SignInState {
     /// A sign-in or restore is in progress; the text says what the user should do.
     Busy(String),
     Failed(String),
-    /// No Google OAuth client has been configured yet.
-    NotConfigured,
+    /// The OAuth client form. `can_cancel` is true when a client already exists and the
+    /// user opened the form to replace it; `error` is shown above the fields.
+    Setup {
+        can_cancel: bool,
+        error: Option<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -29,12 +39,34 @@ pub enum SignInInput {
 #[derive(Debug)]
 pub enum SignInOutput {
     SignInRequested,
+    /// Validated client credentials, to be stored in the keyring.
+    SaveClient(OAuthClient),
+    /// Open the form to replace the stored client.
+    ChangeClient,
+    /// Leave the form without changing anything.
+    CancelSetup,
+    /// Delete the stored client from the keyring.
+    ForgetClient,
+    /// Open the Google Cloud Console credentials page in the browser.
+    OpenConsole,
 }
 
 pub struct SignInWidgets {
     page: adw::StatusPage,
-    button: gtk::Button,
+    sign_in: gtk::Button,
+    change_client: gtk::Button,
+    form: adw::Clamp,
+    error: gtk::Label,
+    client_id: adw::EntryRow,
+    client_secret: adw::PasswordEntryRow,
+    cancel: gtk::Button,
+    forget: gtk::Button,
 }
+
+const SETUP_HELP: &str = "Gmail Native uses your own Google Cloud project, so no one else sees \
+your mail traffic. In the Google Cloud Console enable the Gmail API, then create an OAuth \
+client of type “Desktop app” and paste its client ID and secret below. They are stored in \
+your system keyring (GNOME Keyring), never in a file.";
 
 impl SimpleComponent for SignIn {
     type Init = SignInState;
@@ -58,22 +90,143 @@ impl SimpleComponent for SignIn {
         bar.set_title_widget(Some(&gtk::Label::new(None)));
         root.add_top_bar(&bar);
 
-        let button = gtk::Button::with_label("Sign in with Google");
-        button.add_css_class("pill");
-        button.add_css_class("suggested-action");
-        button.set_halign(gtk::Align::Center);
-        button.connect_clicked(move |_| {
-            let _ = sender.output(SignInOutput::SignInRequested);
-        });
+        let sign_in = gtk::Button::with_label("Sign in with Google");
+        sign_in.add_css_class("pill");
+        sign_in.add_css_class("suggested-action");
+        sign_in.set_halign(gtk::Align::Center);
+        {
+            let sender = sender.clone();
+            sign_in.connect_clicked(move |_| {
+                let _ = sender.output(SignInOutput::SignInRequested);
+            });
+        }
+
+        let change_client = gtk::Button::with_label("Use a different OAuth client…");
+        change_client.add_css_class("flat");
+        change_client.set_halign(gtk::Align::Center);
+        change_client.set_tooltip_text(Some("Replace the Google OAuth client stored in the keyring"));
+        {
+            let sender = sender.clone();
+            change_client.connect_clicked(move |_| {
+                let _ = sender.output(SignInOutput::ChangeClient);
+            });
+        }
+
+        // ---- setup form ----
+        let error = gtk::Label::new(None);
+        error.set_wrap(true);
+        error.set_xalign(0.0);
+        error.add_css_class("gm-setup-error");
+        error.set_visible(false);
+
+        let client_id = adw::EntryRow::new();
+        client_id.set_title("Client ID");
+        let client_secret = adw::PasswordEntryRow::new();
+        client_secret.set_title("Client secret");
+
+        let rows = gtk::ListBox::new();
+        rows.add_css_class("boxed-list");
+        rows.set_selection_mode(gtk::SelectionMode::None);
+        rows.append(&client_id);
+        rows.append(&client_secret);
+
+        let console = gtk::Button::with_label("Open Google Cloud Console");
+        console.add_css_class("flat");
+        {
+            let sender = sender.clone();
+            console.connect_clicked(move |_| {
+                let _ = sender.output(SignInOutput::OpenConsole);
+            });
+        }
+
+        let save = gtk::Button::with_label("Save and continue");
+        save.add_css_class("suggested-action");
+        save.add_css_class("pill");
+        {
+            let sender = sender.clone();
+            let (id_row, secret_row) = (client_id.clone(), client_secret.clone());
+            let save_error = error.clone();
+            let submit = move || {
+                match credential_store::validate(
+                    id_row.text().as_str(),
+                    secret_row.text().as_str(),
+                ) {
+                    Ok(client) => {
+                        save_error.set_visible(false);
+                        let _ = sender.output(SignInOutput::SaveClient(client));
+                    }
+                    Err(message) => {
+                        save_error.set_label(&message);
+                        save_error.set_visible(true);
+                    }
+                }
+            };
+            let submit = std::rc::Rc::new(submit);
+            {
+                let submit = submit.clone();
+                save.connect_clicked(move |_| submit());
+            }
+            {
+                let submit = submit.clone();
+                client_secret.connect_entry_activated(move |_| submit());
+            }
+        }
+
+        let cancel = gtk::Button::with_label("Cancel");
+        cancel.add_css_class("flat");
+        {
+            let sender = sender.clone();
+            cancel.connect_clicked(move |_| {
+                let _ = sender.output(SignInOutput::CancelSetup);
+            });
+        }
+        let forget = gtk::Button::with_label("Remove stored client");
+        forget.add_css_class("flat");
+        forget.add_css_class("destructive-action");
+        {
+            let sender = sender.clone();
+            forget.connect_clicked(move |_| {
+                let _ = sender.output(SignInOutput::ForgetClient);
+            });
+        }
+
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        actions.set_halign(gtk::Align::Center);
+        actions.append(&cancel);
+        actions.append(&forget);
+        actions.append(&save);
+
+        let form = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        form.append(&error);
+        form.append(&rows);
+        form.append(&console);
+        form.append(&actions);
+        let clamp = adw::Clamp::builder().maximum_size(460).child(&form).build();
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        content.set_halign(gtk::Align::Fill);
+        content.append(&sign_in);
+        content.append(&change_client);
+        content.append(&clamp);
 
         let page = adw::StatusPage::builder()
             .vexpand(true)
-            .child(&button)
+            .child(&content)
             .build();
         page.set_icon_name(Some(Icon::Inbox.name()));
         root.set_content(Some(&page));
 
-        let widgets = SignInWidgets { page, button };
+        let widgets = SignInWidgets {
+            page,
+            sign_in,
+            change_client,
+            form: clamp,
+            error,
+            client_id,
+            client_secret,
+            cancel,
+            forget,
+        };
         apply(&widgets, &state);
         ComponentParts {
             model: SignIn { state },
@@ -94,8 +247,14 @@ impl SimpleComponent for SignIn {
 
 fn apply(widgets: &SignInWidgets, state: &SignInState) {
     let page = &widgets.page;
-    let button = &widgets.button;
     page.set_title("Welcome to Gmail Native");
+
+    let setup = matches!(state, SignInState::Setup { .. });
+    widgets.form.set_visible(setup);
+    widgets.sign_in.set_visible(!setup);
+    widgets
+        .change_client
+        .set_visible(matches!(state, SignInState::Idle | SignInState::Failed(_)));
 
     match state {
         SignInState::Idle => {
@@ -103,32 +262,40 @@ fn apply(widgets: &SignInWidgets, state: &SignInState) {
                 "Connect your Google account. Authorization happens in your web browser, and \
                  your password is never shared with this app.",
             ));
-            button.set_label("Sign in with Google");
-            button.set_visible(true);
-            button.set_sensitive(true);
+            widgets.sign_in.set_label("Sign in with Google");
+            widgets.sign_in.set_sensitive(true);
+            clear_form(widgets);
         }
         SignInState::Busy(message) => {
             page.set_description(Some(message));
-            button.set_label("Waiting…");
-            button.set_visible(true);
-            button.set_sensitive(false);
+            widgets.sign_in.set_label("Waiting…");
+            widgets.sign_in.set_sensitive(false);
+            widgets.change_client.set_visible(false);
         }
         SignInState::Failed(message) => {
             page.set_description(Some(message));
-            button.set_label("Try again");
-            button.set_visible(true);
-            button.set_sensitive(true);
+            widgets.sign_in.set_label("Try again");
+            widgets.sign_in.set_sensitive(true);
+            clear_form(widgets);
         }
-        SignInState::NotConfigured => {
-            let description = format!(
-                "No Google OAuth client is configured. Create a \"Desktop app\" OAuth client in \
-                 the Google Cloud Console, then set client_id and client_secret under [oauth] in \
-                 {} (or the GMAIL_NATIVE_CLIENT_ID / GMAIL_NATIVE_CLIENT_SECRET environment \
-                 variables) and restart.",
-                Config::path().display()
-            );
-            page.set_description(Some(&description));
-            button.set_visible(false);
+        SignInState::Setup { can_cancel, error } => {
+            page.set_description(Some(SETUP_HELP));
+            widgets.cancel.set_visible(*can_cancel);
+            widgets.forget.set_visible(*can_cancel);
+            match error {
+                Some(message) => {
+                    widgets.error.set_label(message);
+                    widgets.error.set_visible(true);
+                }
+                None => widgets.error.set_visible(false),
+            }
         }
     }
+}
+
+/// Typed credentials never linger in widgets once the form is closed.
+fn clear_form(widgets: &SignInWidgets) {
+    widgets.client_id.set_text("");
+    widgets.client_secret.set_text("");
+    widgets.error.set_visible(false);
 }

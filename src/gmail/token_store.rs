@@ -1,23 +1,40 @@
 //! Refresh-token storage in the desktop Secret Service (GNOME Keyring / KWallet).
 //! Tokens are never written to disk by this application and never logged.
+//!
+//! The OAuth client credentials use the same service in [`super::credential_store`].
 
 use crate::errors::{AppError, Result};
 
-const SERVICE: &str = "io.github.gmailnative.GmailNative";
+pub(super) const SERVICE: &str = "io.github.gmailnative.GmailNative";
 
-fn keyring_error(error: impl std::fmt::Display) -> AppError {
+pub(super) fn keyring_error(error: impl std::fmt::Display) -> AppError {
     AppError::Keyring(error.to_string())
 }
 
+/// Maps a keyring failure to something a person can act on. Neither variant carries a
+/// secret: they describe the D-Bus / Secret Service failure only.
+pub(super) fn from_keyring(error: keyring::Error) -> AppError {
+    match error {
+        keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_) => {
+            AppError::Keyring(
+                "the Secret Service could not be reached. Make sure GNOME Keyring (or KWallet) \
+                 is running and unlocked, then try again."
+                    .to_owned(),
+            )
+        }
+        other => keyring_error(other),
+    }
+}
+
 /// The keyring API is blocking (D-Bus), so it always runs on the blocking pool.
-async fn blocking<T, F>(work: F) -> Result<T>
+pub(super) async fn blocking<T, F>(work: F) -> Result<T>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T> + Send + 'static,
 {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|e| keyring_error(e))?
+        .map_err(keyring_error)?
 }
 
 pub async fn save(account: &str, refresh_token: &str) -> Result<()> {
@@ -25,7 +42,7 @@ pub async fn save(account: &str, refresh_token: &str) -> Result<()> {
     blocking(move || {
         keyring::Entry::new(SERVICE, &account)
             .and_then(|entry| entry.set_password(&token))
-            .map_err(keyring_error)
+            .map_err(from_keyring)
     })
     .await
 }
@@ -33,11 +50,11 @@ pub async fn save(account: &str, refresh_token: &str) -> Result<()> {
 pub async fn load(account: &str) -> Result<Option<String>> {
     let account = account.to_owned();
     blocking(move || {
-        let entry = keyring::Entry::new(SERVICE, &account).map_err(keyring_error)?;
+        let entry = keyring::Entry::new(SERVICE, &account).map_err(from_keyring)?;
         match entry.get_password() {
             Ok(token) => Ok(Some(token)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => Err(keyring_error(error)),
+            Err(error) => Err(from_keyring(error)),
         }
     })
     .await
@@ -46,10 +63,10 @@ pub async fn load(account: &str) -> Result<Option<String>> {
 pub async fn delete(account: &str) -> Result<()> {
     let account = account.to_owned();
     blocking(move || {
-        let entry = keyring::Entry::new(SERVICE, &account).map_err(keyring_error)?;
+        let entry = keyring::Entry::new(SERVICE, &account).map_err(from_keyring)?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(error) => Err(keyring_error(error)),
+            Err(error) => Err(from_keyring(error)),
         }
     })
     .await

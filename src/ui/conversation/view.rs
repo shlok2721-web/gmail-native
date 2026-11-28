@@ -7,7 +7,7 @@ use relm4::gtk::prelude::*;
 use relm4::prelude::*;
 use relm4::{adw, gtk};
 
-use super::message_card::{self, OnCompose};
+use super::message_card::{self, OnCompose, OnDownload};
 use crate::models::action::ThreadAction;
 use crate::models::body::MessageBody;
 use chrono::{DateTime, Utc};
@@ -75,6 +75,12 @@ pub enum ConversationOutput {
         message_id: String,
         action: ComposeAction,
     },
+    /// Save attachment number `index` of this message to disk.
+    DownloadAttachment {
+        message_id: String,
+        index: usize,
+        filename: String,
+    },
 }
 
 pub struct ConversationWidgets {
@@ -85,6 +91,7 @@ pub struct ConversationWidgets {
     /// Id of the newest message; the footer buttons act on it.
     last_message: Rc<RefCell<Option<String>>>,
     on_compose: OnCompose,
+    on_download: OnDownload,
     stack: gtk::Stack,
     title: gtk::Label,
     messages: gtk::Box,
@@ -242,6 +249,17 @@ impl SimpleComponent for ConversationView {
             })
         };
 
+        let on_download: OnDownload = {
+            let sender = sender.clone();
+            Rc::new(move |id: &str, index: usize, filename: &str| {
+                let _ = sender.output(ConversationOutput::DownloadAttachment {
+                    message_id: id.to_owned(),
+                    index,
+                    filename: filename.to_owned(),
+                });
+            })
+        };
+
         root.append(&toolbar);
         root.append(&stack);
         root.append(&footer);
@@ -261,6 +279,7 @@ impl SimpleComponent for ConversationView {
                 rendered_thread: String::new(),
                 last_message,
                 on_compose,
+                on_download,
                 stack,
                 title,
                 messages,
@@ -342,7 +361,12 @@ impl SimpleComponent for ConversationView {
                 for message in &conversation.messages {
                     widgets
                         .messages
-                        .append(&message_card::build(message, me, &widgets.on_compose));
+                        .append(&message_card::build(
+                            message,
+                            me,
+                            &widgets.on_compose,
+                            &widgets.on_download,
+                        ));
                 }
                 *widgets.last_message.borrow_mut() =
                     conversation.messages.last().map(|m| m.id.clone());

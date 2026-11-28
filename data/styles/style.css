@@ -322,3 +322,126 @@ listview.gm-thread-list > row {
 .gm-thread-row .gm-star {
   opacity: 0.9;
 }
+
+/* ---------- Keyboard cursor (M5) -------------------------------------------- */
+
+/* The keyboard cursor is the list's selected row; the whole row needs a clear marker,
+ * not just Adwaita's faint default, because there is no separate focus ring yet. */
+listview.gm-thread-list > row:selected,
+listview.gm-thread-list > row:selected:hover {
+  background-color: alpha(@accent_bg_color, 0.14);
+  box-shadow: inset 3px 0 0 0 @accent_bg_color;
+}
+
+listview.gm-thread-list > row:selected .gm-sender,
+listview.gm-thread-list > row:selected .gm-subject {
+  color: @view_fg_color;
+}
+
+listview.gm-thread-list:focus-within > row:selected {
+  background-color: alpha(@accent_bg_color, 0.20);
+}
+
+/* ---------- Shortcut reference (M5) ------------------------------------------ */
+
+.gm-keycap {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid alpha(@window_fg_color, 0.22);
+  border-bottom-width: 2px;
+  background-color: alpha(@window_fg_color, 0.06);
+  font-family: monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: @window_fg_color;
+}
+
+/* ---------- Snooze (M5) -------------------------------------------------------- */
+
+.gm-wake-time {
+  padding: 1px 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: @accent_color;
+  background-color: alpha(@accent_bg_color, 0.14);
+}
+
+/* ---------- Labels (M5) -------------------------------------------------------- */
+
+entry.error,
+entry.error:focus-within {
+  color: @error_color;
+  box-shadow: inset 0 0 0 1px alpha(@error_color, 0.65);
+}
+
+/* ---------- Reading pane (M5) --------------------------------------------------- */
+
+/* Side by side: the list keeps the card margin on its left, the conversation on its right. */
+paned > separator {
+  min-width: 6px;
+  min-height: 6px;
+  background: none;
+}
+
+paned.gm-pane-below > separator {
+  min-height: 8px;
+}
+
+/* Stacked "Below": cards sit above one another, so spacing moves from the right to the
+ * bottom edge and a hairline divider separates them. */
+paned.gm-pane-below .gm-card {
+  margin: 0 12px 8px 0;
+}
+
+paned.gm-pane-below > separator {
+  background-image: linear-gradient(
+    to bottom,
+    transparent 3px,
+    alpha(@window_fg_color, 0.10) 3px,
+    alpha(@window_fg_color, 0.10) 4px,
+    transparent 4px
+  );
+}
+
+/* In a split view the conversation needs less side padding than full width. */
+paned .gm-message {
+  margin: 8px 12px;
+}
+
+paned .gm-conversation-title {
+  margin: 12px 20px 6px 20px;
+  font-size: 19px;
+}
+
+/* ---------- Attachments in a message (M6) -------------------------------------- */
+
+.gm-attachments {
+  margin-bottom: 2px;
+}
+
+.gm-attachment-row {
+  padding: 4px 6px 4px 10px;
+  border-radius: 10px;
+  border: 1px solid alpha(@view_fg_color, 0.10);
+}
+
+.gm-attachment-row:hover {
+  background-color: alpha(@view_fg_color, 0.04);
+}
+
+.gm-attachment-row button.flat {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+}
+
+/* ---------- OAuth setup form (keyring) ----------------------------------------- */
+
+.gm-setup-error {
+  padding: 8px 12px;
+  border-radius: 10px;
+  color: @error_color;
+  background-color: alpha(@error_color, 0.10);
+}

@@ -65,6 +65,18 @@ fn write_private(path: &Path, json: &str) -> std::io::Result<()> {
     fs::rename(&tmp, path)
 }
 
+/// Writes a downloaded attachment where the user chose (owner-only, like every file here).
+pub fn write_download(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(data)?;
+    file.sync_all()
+}
+
 /// Removes the file (sign-out). A missing file is fine.
 pub fn delete(path: &Path) {
     let _ = fs::remove_file(path);
@@ -114,6 +126,17 @@ mod tests {
         assert!(load_snoozes(&path, "other@example.com").is_empty());
         fs::write(&path, "garbage").unwrap();
         assert!(load_snoozes(&path, "me@example.com").is_empty());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn downloads_are_written_owner_only() {
+        let path = temp_path("download");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let target = path.with_file_name("a.bin");
+        write_download(&target, b"abc").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"abc");
+        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o600);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

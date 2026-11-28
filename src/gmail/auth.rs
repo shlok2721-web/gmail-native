@@ -41,10 +41,19 @@ pub fn grants_required_scope(scope: &str) -> bool {
 const CALLBACK_PATH: &str = "/callback";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OAuthClient {
     pub client_id: String,
     pub client_secret: Option<String>,
+}
+
+/// The client secret must never reach a log line or a panic message.
+impl fmt::Debug for OAuthClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthClient")
+            .field("client", &"<redacted>")
+            .finish()
+    }
 }
 
 pub struct TokenSet {

@@ -5,6 +5,8 @@ use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachmentInfo {
+    /// Position among the message's attachments; used to fetch exactly this part again.
+    pub index: usize,
     pub filename: String,
     pub size: usize,
 }

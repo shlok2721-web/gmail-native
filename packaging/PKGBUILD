@@ -1,0 +1,29 @@
+# Maintainer: you <you@example.org>
+pkgname=gmail-native
+pkgver=0.5.0
+pkgrel=1
+pkgdesc='A native GTK4 / libadwaita client for Gmail'
+arch=('x86_64')
+license=('custom')
+depends=('gtk4' 'libadwaita' 'dbus' 'gnome-keyring')
+makedepends=('cargo' 'pkgconf')
+source=("$pkgname-$pkgver.tar.xz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgname"
+  cargo build --release
+}
+
+package() {
+  cd "$pkgname"
+  install -Dm755 target/release/gmail-native "$pkgdir/usr/bin/gmail-native"
+  install -Dm644 data/desktop/io.github.gmailnative.GmailNative.desktop \
+    "$pkgdir/usr/share/applications/io.github.gmailnative.GmailNative.desktop"
+  install -Dm644 data/metainfo/io.github.gmailnative.GmailNative.metainfo.xml \
+    "$pkgdir/usr/share/metainfo/io.github.gmailnative.GmailNative.metainfo.xml"
+  install -Dm644 data/icons/hicolor/scalable/apps/io.github.gmailnative.GmailNative.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/io.github.gmailnative.GmailNative.svg"
+  install -d "$pkgdir/usr/share/gmail-native/icons"
+  cp data/icons/*.svg "$pkgdir/usr/share/gmail-native/icons/"
+}

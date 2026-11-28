@@ -19,9 +19,11 @@ use relm4::prelude::*;
 use relm4::{adw, gtk, Controller, Sender};
 
 use crate::app::APP_NAME;
-use crate::config::{ColorSchemePref, Config, Density, ReadingPane};
+use crate::config::{ColorSchemePref, Config, Density, OAuthSettings, ReadingPane};
 use crate::errors::AppError;
+use crate::gmail::auth::OAuthClient;
 use crate::gmail::bodies::{parse_draft, MAX_PREVIEW_BYTES};
+use crate::gmail::credential_store;
 use crate::gmail::labels;
 use crate::gmail::mime::new_message_id;
 use crate::gmail::send::{Confirmation, SendResult};
@@ -55,6 +57,8 @@ use crate::ui::sidebar::{Sidebar, SidebarInit, SidebarInput, SidebarOutput};
 use crate::ui::signin::{SignIn, SignInInput, SignInOutput, SignInState};
 
 const CONSENT_HOST_PREFIX: &str = "https://accounts.google.com/";
+/// Opened (in the user's browser, never fetched by this app) from the OAuth setup form.
+const CONSOLE_CREDENTIALS_URL: &str = "https://console.cloud.google.com/apis/credentials";
 /// Desktop apps cannot receive push notifications, so changes are detected by polling
 /// `history.list` (one tiny request) and the list is only reloaded when it reports a change.
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
@@ -112,6 +116,8 @@ pub struct Window {
     next_compose_id: u64,
     pending_sends: HashMap<u64, PendingSend>,
     config: Config,
+    /// The Google OAuth client in use; resolved from the keyring at start-up.
+    oauth: Option<OAuthClient>,
     session: Option<Session>,
     mailbox: Mailbox,
     category: Category,
@@ -158,6 +164,16 @@ pub enum WindowInput {
     ColorSchemeChanged(ColorSchemePref),
     // authentication
     SignInRequested,
+    /// The start-up lookup of the OAuth client (environment / keyring / legacy file) ended.
+    OAuthResolved(credential_store::Resolved),
+    OAuthSaveRequested(OAuthClient),
+    OAuthSaved(OAuthClient),
+    OAuthSaveFailed(String),
+    OAuthChangeRequested,
+    OAuthSetupCancelled,
+    OAuthForgetRequested,
+    OAuthForgotten(Option<String>),
+    OpenConsole,
     OpenUrl(String),
     SessionReady(Session),
     SessionFailed {
@@ -203,6 +219,13 @@ pub enum WindowInput {
         message_id: String,
         action: ComposeAction,
     },
+    DownloadAttachment {
+        message_id: String,
+        index: usize,
+        filename: String,
+    },
+    /// Result of a save: the file name, or a message for the user.
+    AttachmentSaved(Result<String, String>),
     ComposeBodyReady {
         message_id: String,
         action: ComposeAction,
@@ -321,9 +344,11 @@ impl Window {
     // ---- authentication ------------------------------------------------------------
 
     fn start_sign_in(&self, sender: &ComponentSender<Self>) {
-        let Some(oauth) = self.config.oauth_client() else {
-            self.signin
-                .emit(SignInInput::SetState(SignInState::NotConfigured));
+        let Some(oauth) = self.oauth.clone() else {
+            self.signin.emit(SignInInput::SetState(SignInState::Setup {
+                can_cancel: false,
+                error: None,
+            }));
             return;
         };
         self.signin.emit(SignInInput::SetState(SignInState::Busy(
@@ -346,10 +371,7 @@ impl Window {
         });
     }
 
-    fn start_restore(email: String, config: &Config, sender: &ComponentSender<Self>) {
-        let Some(oauth) = config.oauth_client() else {
-            return;
-        };
+    fn start_restore(email: String, oauth: OAuthClient, sender: &ComponentSender<Self>) {
         let input = Self::input(sender);
         relm4::spawn(async move {
             match session::restore(oauth, &email).await {
@@ -360,6 +382,53 @@ impl Window {
                     message: error.user_message(),
                 }),
             }
+        });
+    }
+
+    /// Asks where to save (GTK file chooser, honours the portal), then downloads and writes.
+    fn save_attachment(
+        &self,
+        message_id: String,
+        index: usize,
+        filename: &str,
+        sender: &ComponentSender<Self>,
+    ) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let dialog = gtk::FileDialog::builder()
+            .title("Save attachment")
+            .initial_name(filename)
+            .modal(true)
+            .build();
+        let input = Self::input(sender);
+        dialog.save(Some(&self.root), gio::Cancellable::NONE, move |result| {
+            let Ok(file) = result else { return }; // cancelled
+            let Some(path) = file.path() else {
+                input.emit(WindowInput::AttachmentSaved(Err(
+                    "That location can't be written to.".to_owned(),
+                )));
+                return;
+            };
+            let client = session.client.clone();
+            relm4::spawn(async move {
+                let outcome = match client.download_attachment(&message_id, index).await {
+                    Ok(attachment) => {
+                        let name = attachment.filename;
+                        let data = attachment.data;
+                        match tokio::task::spawn_blocking(move || {
+                            store::write_download(&path, &data)
+                        })
+                        .await
+                        {
+                            Ok(Ok(())) => Ok(name),
+                            _ => Err("Couldn't write the file there.".to_owned()),
+                        }
+                    }
+                    Err(error) => Err(error.user_message()),
+                };
+                input.emit(WindowInput::AttachmentSaved(outcome));
+            });
         });
     }
 
@@ -1391,19 +1460,28 @@ impl SimpleComponent for Window {
     ) -> ComponentParts<Self> {
         let mailbox = Mailbox::System(SystemLabel::Inbox);
 
-        // Decide the first screen before anything is built.
-        let oauth_configured = config.oauth_client().is_some();
-        let restoring = config.account.clone().filter(|_| oauth_configured);
-        let signin_state = match (&restoring, oauth_configured) {
-            (Some(_), _) => SignInState::Busy("Restoring your session…".to_owned()),
-            (None, false) => SignInState::NotConfigured,
-            (None, true) => SignInState::Idle,
-        };
+        // The OAuth client lives in the keyring, which can prompt for an unlock, so it is
+        // looked up off the UI thread; the sign-in page shows a short wait meanwhile.
+        let signin_state = SignInState::Busy("Unlocking secure storage…".to_owned());
+        {
+            let input = sender.input_sender().clone();
+            let (env, file) = (Config::env_oauth_client(), config.file_oauth_client());
+            relm4::spawn(async move {
+                input.emit(WindowInput::OAuthResolved(
+                    credential_store::resolve(env, file).await,
+                ));
+            });
+        }
 
         let signin = SignIn::builder()
             .launch(signin_state)
-            .forward(sender.input_sender(), |SignInOutput::SignInRequested| {
-                WindowInput::SignInRequested
+            .forward(sender.input_sender(), |output| match output {
+                SignInOutput::SignInRequested => WindowInput::SignInRequested,
+                SignInOutput::SaveClient(client) => WindowInput::OAuthSaveRequested(client),
+                SignInOutput::ChangeClient => WindowInput::OAuthChangeRequested,
+                SignInOutput::CancelSetup => WindowInput::OAuthSetupCancelled,
+                SignInOutput::ForgetClient => WindowInput::OAuthForgetRequested,
+                SignInOutput::OpenConsole => WindowInput::OpenConsole,
             });
 
         let header = Header::builder()
@@ -1463,6 +1541,15 @@ impl SimpleComponent for Window {
                     ConversationOutput::Compose { message_id, action } => {
                         WindowInput::ComposeFromMessage { message_id, action }
                     }
+                    ConversationOutput::DownloadAttachment {
+                        message_id,
+                        index,
+                        filename,
+                    } => WindowInput::DownloadAttachment {
+                        message_id,
+                        index,
+                        filename,
+                    },
                 });
 
         // The settings window; it reports every change as soon as it is made.
@@ -1597,10 +1684,6 @@ impl SimpleComponent for Window {
         }
         let hold = config.background.then(|| relm4::main_application().hold());
 
-        if let Some(email) = restoring {
-            Self::start_restore(email, &config, &sender);
-        }
-
         let model = Window {
             root: root.clone(),
             identities: Vec::new(),
@@ -1610,6 +1693,7 @@ impl SimpleComponent for Window {
             next_compose_id: 1,
             pending_sends: HashMap::new(),
             config,
+            oauth: None,
             session: None,
             mailbox,
             category: Category::Primary,
@@ -1674,6 +1758,100 @@ impl SimpleComponent for Window {
 
             // ---- authentication ----
             WindowInput::SignInRequested => self.start_sign_in(&sender),
+            WindowInput::OAuthResolved(resolved) => {
+                if resolved.scrub_config_file {
+                    // The keyring holds the credentials now; drop the plain-text copy.
+                    self.config.oauth = OAuthSettings::default();
+                    self.persist();
+                }
+                if resolved.keyring_problem.is_some() {
+                    tracing::warn!("keyring unavailable at start-up");
+                    if resolved.client.is_some() {
+                        self.toast("The system keyring is unavailable; saved sign-in may not work.");
+                    }
+                }
+                self.oauth = resolved.client.clone();
+                match (resolved.client, self.config.account.clone()) {
+                    (Some(oauth), Some(email)) => {
+                        self.signin.emit(SignInInput::SetState(SignInState::Busy(
+                            "Restoring your session…".to_owned(),
+                        )));
+                        Self::start_restore(email, oauth, &sender);
+                    }
+                    (Some(_), None) => self.signin.emit(SignInInput::SetState(SignInState::Idle)),
+                    (None, _) => self.signin.emit(SignInInput::SetState(SignInState::Setup {
+                        can_cancel: false,
+                        error: resolved.keyring_problem,
+                    })),
+                }
+            }
+            WindowInput::OAuthSaveRequested(client) => {
+                let input = Self::input(&sender);
+                relm4::spawn(async move {
+                    match credential_store::save(&client).await {
+                        Ok(()) => input.emit(WindowInput::OAuthSaved(client)),
+                        Err(error) => input.emit(WindowInput::OAuthSaveFailed(error.user_message())),
+                    }
+                });
+            }
+            WindowInput::OAuthSaved(client) => {
+                self.oauth = Some(client);
+                if !self.config.oauth.is_empty() {
+                    self.config.oauth = OAuthSettings::default();
+                    self.persist();
+                }
+                self.signin.emit(SignInInput::SetState(SignInState::Idle));
+            }
+            WindowInput::OAuthSaveFailed(message) => {
+                // Nothing is written to disk as a fallback: the secret stays in memory only.
+                self.signin.emit(SignInInput::SetState(SignInState::Setup {
+                    can_cancel: self.oauth.is_some(),
+                    error: Some(message),
+                }));
+            }
+            WindowInput::OAuthChangeRequested => {
+                self.signin.emit(SignInInput::SetState(SignInState::Setup {
+                    can_cancel: self.oauth.is_some(),
+                    error: None,
+                }));
+            }
+            WindowInput::OAuthSetupCancelled => {
+                let state = if self.oauth.is_some() {
+                    SignInState::Idle
+                } else {
+                    SignInState::Setup {
+                        can_cancel: false,
+                        error: None,
+                    }
+                };
+                self.signin.emit(SignInInput::SetState(state));
+            }
+            WindowInput::OAuthForgetRequested => {
+                let input = Self::input(&sender);
+                relm4::spawn(async move {
+                    let failure = credential_store::delete()
+                        .await
+                        .err()
+                        .map(|error| error.user_message());
+                    input.emit(WindowInput::OAuthForgotten(failure));
+                });
+            }
+            WindowInput::OAuthForgotten(failure) => {
+                self.oauth = None;
+                self.signin.emit(SignInInput::SetState(SignInState::Setup {
+                    can_cancel: false,
+                    error: failure,
+                }));
+            }
+            WindowInput::OpenConsole => {
+                if let Err(error) = gio::AppInfo::launch_default_for_uri(
+                    CONSOLE_CREDENTIALS_URL,
+                    gio::AppLaunchContext::NONE,
+                ) {
+                    tracing::warn!(%error, "could not launch the web browser");
+                    self.toast("Couldn't open your web browser.");
+                }
+            }
             WindowInput::OpenUrl(url) => self.open_in_browser(&url),
             WindowInput::SessionReady(session) => {
                 self.config.account = Some(session.account.email_address.clone());
@@ -1870,6 +2048,15 @@ impl SimpleComponent for Window {
             WindowInput::ComposeFromMessage { message_id, action } => {
                 self.compose_from_message(&message_id, action, &sender);
             }
+            WindowInput::DownloadAttachment {
+                message_id,
+                index,
+                filename,
+            } => self.save_attachment(message_id, index, &filename, &sender),
+            WindowInput::AttachmentSaved(result) => match result {
+                Ok(name) => self.toast(&format!("Saved {name}")),
+                Err(message) => self.toast(&message),
+            },
             WindowInput::ComposeBodyReady {
                 message_id,
                 action,
@@ -2269,6 +2456,7 @@ impl SimpleComponent for Window {
 
         // Reading pane: list and conversation share the window, or take turns.
         let pane = self.config.reading_pane;
+        ui::toggle_class(&widgets.paned, "gm-pane-below", pane == ReadingPane::Below);
         if pane.is_split() {
             widgets.list_widget.set_visible(true);
             widgets.conversation_widget.set_visible(true);

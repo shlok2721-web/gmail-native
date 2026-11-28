@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.gmailnative.GmailNative</id>
+  <name>Gmail Native</name>
+  <summary>A native GTK4 / libadwaita client for Gmail</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <description>
+    <p>Gmail Native is a Gmail-only desktop client without a web view. Sign-in happens in
+    your browser and the refresh token is kept in your system keyring.</p>
+  </description>
+  <launchable type="desktop-id">io.github.gmailnative.GmailNative.desktop</launchable>
+  <provides><binary>gmail-native</binary></provides>
+  <categories><category>Network</category><category>Email</category></categories>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="0.5.0" date="2026-11-28"/></releases>
+</component>

@@ -27,6 +27,7 @@ use tokio::sync::{Mutex, Semaphore};
 use tokio::task::JoinSet;
 
 use super::auth::{self, OAuthClient, TokenSet};
+use super::quota::{quota_cost, QuotaLimiter};
 use super::API_BASE;
 use crate::errors::{AppError, Result};
 
@@ -87,6 +88,8 @@ impl TokenManager {
 struct Inner {
     http: reqwest::Client,
     tokens: TokenManager,
+    /// Paces requests to Gmail's per-user quota (see `gmail::quota`).
+    quota: QuotaLimiter,
 }
 
 #[derive(Clone)]
@@ -124,6 +127,7 @@ impl GmailClient {
         });
         Self {
             inner: Arc::new(Inner {
+                quota: QuotaLimiter::new(),
                 http: http.clone(),
                 tokens: TokenManager {
                     http,
@@ -207,11 +211,14 @@ impl GmailClient {
         spec: &Spec<'_>,
     ) -> std::result::Result<Bytes, RequestFailure> {
         let url = format!("{}{}", spec.base, spec.path);
+        let cost = quota_cost(&spec.method, spec.path, spec.query);
         let mut attempt = 0;
         let mut refreshed = false;
 
         loop {
             attempt += 1;
+            // Every attempt spends quota at Google, retries included.
+            self.inner.quota.acquire(cost).await;
             let token = self
                 .inner
                 .tokens
