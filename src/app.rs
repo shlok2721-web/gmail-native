@@ -1,8 +1,8 @@
 //! Process start-up: logging, configuration, global CSS, theme, then the main window.
 
-use relm4::gtk::{self, gdk};
 use relm4::adw;
 use relm4::adw::prelude::*;
+use relm4::gtk::{self, gdk};
 use relm4::RelmApp;
 use tracing_subscriber::EnvFilter;
 

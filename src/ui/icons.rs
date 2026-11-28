@@ -576,7 +576,9 @@ pub fn install_icon_directory() {
     let config_dir = crate::config::Config::icons_dir();
     match initialize_icon_placeholders(&config_dir) {
         Ok(0) => {}
-        Ok(created) => tracing::info!(created, dir = %config_dir.display(), "icon placeholders created"),
+        Ok(created) => {
+            tracing::info!(created, dir = %config_dir.display(), "icon placeholders created")
+        }
         Err(error) => {
             tracing::warn!(%error, dir = %config_dir.display(), "could not prepare the icon folder")
         }
@@ -688,10 +690,17 @@ mod tests {
 
         // The user edits one shell and supplies an SVG for another icon.
         fs::write(dir.join("Inbox.png.inactive"), b"my notes").unwrap();
-        fs::write(dir.join("Compose.svg"), b"<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        fs::write(
+            dir.join("Compose.svg"),
+            b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+        )
+        .unwrap();
         fs::remove_file(dir.join("Compose.png.inactive")).unwrap();
         assert_eq!(initialize_icon_placeholders(&dir).unwrap(), 0);
-        assert_eq!(fs::read(dir.join("Inbox.png.inactive")).unwrap(), b"my notes");
+        assert_eq!(
+            fs::read(dir.join("Inbox.png.inactive")).unwrap(),
+            b"my notes"
+        );
         // No shell comes back for an icon that now has a real file.
         assert!(!dir.join("Compose.png.inactive").exists());
         let _ = fs::remove_dir_all(&dir);
@@ -715,7 +724,10 @@ mod tests {
             Some(dir.join("StarOn.svg").as_path())
         );
         assert!(found.contains_key(Icon::Compose.name()));
-        assert!(!found.contains_key(Icon::Inbox.name()), "junk .png was used");
+        assert!(
+            !found.contains_key(Icon::Inbox.name()),
+            "junk .png was used"
+        );
 
         // The exact icon name beats a bundled full-colour file of the same icon.
         let mut all = found;

@@ -1055,10 +1055,7 @@ impl Window {
 
     fn refresh_after_compose(&mut self, sender: &ComponentSender<Self>) {
         self.load_labels(sender);
-        if affects_view(&self.mailbox)
-            && self.query.is_none()
-            && self.open_thread.is_none()
-        {
+        if affects_view(&self.mailbox) && self.query.is_none() && self.open_thread.is_none() {
             self.load_page(sender, true);
         }
     }

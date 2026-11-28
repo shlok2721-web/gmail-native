@@ -27,7 +27,9 @@ use relm4::{adw, gtk, Sender};
 use super::row::ThreadRow;
 use crate::models::action::ThreadAction;
 use crate::models::label::{check_state, Category, CheckState, Label, LabelEdit, LabelId};
-use crate::models::thread::{loaded_label, merge_refreshed, same_row, ThreadId, ThreadPage, ThreadSummary};
+use crate::models::thread::{
+    loaded_label, merge_refreshed, same_row, ThreadId, ThreadPage, ThreadSummary,
+};
 use crate::ui::icons::Icon;
 use crate::ui::{action_icon, icon_button, label_picker, snooze};
 
@@ -235,14 +237,17 @@ impl Inbox {
 
         let input = self.input.clone();
         self.list.clear();
-        self.list.extend_from_iter(threads.into_iter().map(|thread| {
-            let row = ThreadRow::new(thread, input.clone());
-            row.selected.set(checked.contains(row.thread.id.as_str()));
-            row
-        }));
-        if let Some(position) = cursor
-            .and_then(|id| self.positions_of(std::slice::from_ref(&id)).into_iter().next())
-        {
+        self.list
+            .extend_from_iter(threads.into_iter().map(|thread| {
+                let row = ThreadRow::new(thread, input.clone());
+                row.selected.set(checked.contains(row.thread.id.as_str()));
+                row
+            }));
+        if let Some(position) = cursor.and_then(|id| {
+            self.positions_of(std::slice::from_ref(&id))
+                .into_iter()
+                .next()
+        }) {
             self.list.selection_model.set_selected(position);
         }
         self.recount();
