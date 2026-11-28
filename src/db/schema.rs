@@ -113,8 +113,20 @@ pub const MIGRATIONS: &[&str] = &[
 /// this also performs first-run setup.
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     let mut version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    while (version as usize) < MIGRATIONS.len() {
-        let sql = MIGRATIONS[version as usize];
+
+    // Keep the version constant and migration list in lockstep. Refuse to open a
+    // database created by a newer app rather than silently treating it as current.
+    if MIGRATIONS.len() != CURRENT_VERSION as usize
+        || version < 0
+        || version > CURRENT_VERSION
+    {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+
+    while version < CURRENT_VERSION {
+        let sql = MIGRATIONS
+            .get(version as usize)
+            .ok_or(rusqlite::Error::InvalidQuery)?;
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
         version += 1;

@@ -300,13 +300,7 @@ impl Config {
     pub fn cache_db_path(account_email: &str) -> PathBuf {
         let safe: String = account_email
             .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
-                    c
-                } else {
-                    '_'
-                }
-            })
+            .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
             .collect();
         glib::user_data_dir()
             .join(env!("CARGO_PKG_NAME"))

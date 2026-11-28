@@ -97,10 +97,7 @@ async fn fetch_remote_image(url: String) -> Option<Vec<u8>> {
         .next()?
         .trim()
         .to_ascii_lowercase();
-    if !matches!(
-        mime.as_str(),
-        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-    ) {
+    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp") {
         return None;
     }
 
@@ -139,11 +136,7 @@ fn load_or_queue(url: String, waiter: Waiter) {
         if let Some(texture) = state.textures.get(&url).cloned() {
             return (Some(texture), false, state.epoch);
         }
-        state
-            .waiters
-            .entry(url.clone())
-            .or_default()
-            .push(waiter.clone());
+        state.waiters.entry(url.clone()).or_default().push(waiter.clone());
         let should_fetch = state.in_flight.insert(url.clone());
         (None, should_fetch, state.epoch)
     });
@@ -161,8 +154,9 @@ fn load_or_queue(url: String, waiter: Waiter) {
     let task = relm4::spawn(fetch_remote_image(url.clone()));
     glib::MainContext::default().spawn_local(async move {
         let bytes = task.await.ok().flatten();
-        let texture =
-            bytes.and_then(|bytes| gdk::Texture::from_bytes(&glib::Bytes::from(&bytes[..])).ok());
+        let texture = bytes.and_then(|bytes| {
+            gdk::Texture::from_bytes(&glib::Bytes::from(&bytes[..])).ok()
+        });
         let waiters = STATE.with(|state| {
             let mut state = state.borrow_mut();
             // A previous session may still have a request in flight after forget_all().
@@ -199,7 +193,7 @@ fn grant_message(message_id: &str) {
     });
 }
 
-fn bounded_dimension(value: Option<&str>) -> i32 {
+pub(super) fn bounded_dimension(value: Option<&str>) -> i32 {
     value
         .and_then(|value| {
             let value = value.trim();
@@ -282,7 +276,11 @@ impl ImageLoader {
         picture.set_visible(false);
         picture.add_css_class("gm-html-image");
 
-        let placeholder = gtk::Label::new(Some(if alt.is_empty() { "Remote image" } else { alt }));
+        let placeholder = gtk::Label::new(Some(if alt.is_empty() {
+            "Remote image"
+        } else {
+            alt
+        }));
         placeholder.set_xalign(0.0);
         placeholder.set_wrap(true);
         placeholder.add_css_class("gm-message-meta");
@@ -313,7 +311,9 @@ impl ImageLoader {
         let pending = std::mem::take(&mut self.pending);
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         bar.add_css_class("gm-image-consent");
-        let message = gtk::Label::new(Some("Remote images are blocked to protect your privacy."));
+        let message = gtk::Label::new(Some(
+            "Remote images are blocked to protect your privacy.",
+        ));
         message.set_xalign(0.0);
         message.set_hexpand(true);
         bar.append(&message);

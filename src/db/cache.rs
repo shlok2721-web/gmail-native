@@ -309,10 +309,7 @@ fn upsert_message_meta(
 /// entirely without) a network round trip. Bodies come back as `None` here even if
 /// cached — callers pair this with [`cached_body`] per message, since a conversation can
 /// be shown before every body has been fetched.
-pub fn cached_conversation(
-    conn: &Connection,
-    thread_id: &ThreadId,
-) -> Result<Option<Conversation>> {
+pub fn cached_conversation(conn: &Connection, thread_id: &ThreadId) -> Result<Option<Conversation>> {
     let subject: Option<String> = conn
         .query_row(
             "SELECT subject FROM threads WHERE id = ?1",
@@ -413,12 +410,16 @@ pub fn upsert_body(conn: &Connection, body: &CachedBody) -> Result<()> {
     Ok(())
 }
 
-/// `(text, html, attachments)`, or `None` if this message id is not cached at all (not
-/// just "body not fetched yet" — that case returns `Some((None, None, vec![]))`).
-pub fn cached_body(
-    conn: &Connection,
-    message_id: &str,
-) -> Result<Option<(Option<String>, Option<String>, Vec<AttachmentInfo>)>> {
+/// Cached body fields for a message row. Both body fields may be `None` when the
+/// message metadata is cached but its body has not been fetched yet.
+pub struct CachedBodyData {
+    pub text: Option<String>,
+    pub html: Option<String>,
+    pub attachments: Vec<AttachmentInfo>,
+}
+
+/// Returns cached body data, or `None` if this message id has no cached row.
+pub fn cached_body(conn: &Connection, message_id: &str) -> Result<Option<CachedBodyData>> {
     let row: Option<(Option<String>, Option<String>, String)> = conn
         .query_row(
             "SELECT body_text, body_html, attachments_json FROM messages WHERE id = ?1",
@@ -438,7 +439,11 @@ pub fn cached_body(
                 })
             })
             .collect();
-        (text, html, attachments)
+        CachedBodyData {
+            text,
+            html,
+            attachments,
+        }
     }))
 }
 
@@ -471,6 +476,10 @@ pub const HISTORY_ID_KEY: &str = "history_id";
 /// Only searches what is actually cached — i.e. within the capped "most recent N"
 /// window per view — never a substitute for Gmail's own `q=` search, which the toolbar
 /// search bar still uses for anything not already local.
+#[expect(
+    dead_code,
+    reason = "reserved for the offline-search UI; the current search remains Gmail-backed",
+)]
 pub fn search_cached(conn: &Connection, query: &str, limit: u32) -> Result<Vec<ThreadId>> {
     let mut stmt = conn.prepare(
         "SELECT DISTINCT m.thread_id, max(t.last_message_at) AS newest
@@ -483,7 +492,9 @@ pub fn search_cached(conn: &Connection, query: &str, limit: u32) -> Result<Vec<T
          LIMIT ?2",
     )?;
     let ids = stmt
-        .query_map(params![query, limit as i64], |row| row.get::<_, String>(0))?
+        .query_map(params![query, limit as i64], |row| {
+            row.get::<_, String>(0)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
         .map(ThreadId::new)
@@ -494,6 +505,10 @@ pub fn search_cached(conn: &Connection, query: &str, limit: u32) -> Result<Vec<T
 /// A query a person typed may not be valid FTS5 syntax (bare punctuation, an unmatched
 /// quote); treat it as "no local matches" rather than surfacing a syntax error, since
 /// Gmail's own search is always the fallback.
+#[expect(
+    dead_code,
+    reason = "reserved for the offline-search UI; the current search remains Gmail-backed",
+)]
 pub fn safe_search_cached(conn: &Connection, raw_query: &str, limit: u32) -> Vec<ThreadId> {
     let escaped = format!("\"{}\"", raw_query.replace('"', "\"\""));
     search_cached(conn, &escaped, limit).unwrap_or_else(|error| {

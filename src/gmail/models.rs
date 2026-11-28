@@ -48,7 +48,6 @@ pub struct HistoryMessageRef {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryMessageId {
-    pub id: String,
     pub thread_id: String,
 }
 
