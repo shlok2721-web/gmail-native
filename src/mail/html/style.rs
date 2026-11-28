@@ -4,9 +4,8 @@
 //! stylesheets. Ammonia has already removed every property outside this small allow-list.
 
 use cssparser::{
-    match_ignore_ascii_case, AtRuleParser, CowRcStr, DeclarationParser,
-    ParseError, Parser, ParserInput, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser,
-    Token,
+    match_ignore_ascii_case, AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser,
+    ParserInput, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, Token,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -69,8 +68,8 @@ impl Computed {
                 "color" if tag == "font" => next.color = parse_color(value),
                 "size" if tag == "font" => {
                     if let Ok(size) = value.parse::<f32>() {
-                        next.size_mul *= ((size.clamp(1.0, 7.0) - 3.0) * 0.18 + 1.0)
-                            .clamp(0.65, 1.8);
+                        next.size_mul *=
+                            ((size.clamp(1.0, 7.0) - 3.0) * 0.18 + 1.0).clamp(0.65, 1.8);
                     }
                 }
                 "align" => {
@@ -371,10 +370,7 @@ pub fn parse_color(raw: &str) -> Option<String> {
     }
     let mut input = ParserInput::new(raw);
     let mut parser = Parser::new(&mut input);
-    parser
-        .parse_entirely(parse_color_value)
-        .ok()
-        .flatten()
+    parser.parse_entirely(parse_color_value).ok().flatten()
 }
 
 #[cfg(test)]
@@ -406,7 +402,10 @@ mod tests {
         assert!(parse_color("#11223380").is_none());
         assert_eq!(parse_color("red").as_deref(), Some("#ff0000"));
         assert_eq!(parse_color("rgb(255, 0, 128)").as_deref(), Some("#ff0080"));
-        assert_eq!(parse_color("rgba(100%, 0%, 0%, 1)").as_deref(), Some("#ff0000"));
+        assert_eq!(
+            parse_color("rgba(100%, 0%, 0%, 1)").as_deref(),
+            Some("#ff0000")
+        );
         assert!(parse_color("rgba(100%, 0%, 0%, 0.5)").is_none());
         assert!(parse_color("rgba(100%, 0%, 0%, 0%)").is_none());
         assert!(parse_color("transparent").is_none());
@@ -433,10 +432,7 @@ mod tests {
         let heading = root.child("h1", &[]);
         assert!((heading.size_mul - 2.0).abs() < 0.001);
 
-        let span = heading.child(
-            "span",
-            &[("style".into(), "font-size:1em".into())],
-        );
+        let span = heading.child("span", &[("style".into(), "font-size:1em".into())]);
         assert!((span.size_mul - 2.0).abs() < 0.001);
 
         let normalised = heading.child(
