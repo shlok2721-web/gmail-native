@@ -19,15 +19,21 @@ jobs:
     name: Format, lint, test and build (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # Keep Cargo's generated build directory outside the checked-out repository.
-    env:
-      CARGO_TARGET_DIR: ${{ runner.temp }}/gmail-native-target
-
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # RUNNER_TEMP is provided by GitHub Actions as a process environment
+      # variable. Persist the target path for every subsequent step without
+      # relying on the runner context inside a job-level expression.
+      - name: Keep Cargo build output outside repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${RUNNER_TEMP:?RUNNER_TEMP is not set}"
+          echo "CARGO_TARGET_DIR=${RUNNER_TEMP}/gmail-native-target" >> "${GITHUB_ENV}"
 
       - name: Install GTK and system build dependencies
         run: |
