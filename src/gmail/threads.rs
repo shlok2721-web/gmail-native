@@ -101,15 +101,10 @@ impl ThreadQuery {
 }
 
 impl GmailClient {
-    /// Just the ids (`threads.list`, 10 units, one call) — no detail fetches. Used by
-    /// `crate::sync`, which controls its own batching/caching of the `threads.get`
+    /// Just the ids (`threads.list`, 10 units, one call) — no detail fetches — plus the token
+    /// for the page after this one and Gmail's size estimate, which infinite scrolling needs
+    /// to keep going. `crate::sync` controls its own batching/caching of the `threads.get`
     /// calls instead of the bounded-concurrency-8 fan-out `list_thread_page` does below.
-    pub async fn list_thread_ids(&self, query: &ThreadQuery) -> Result<Vec<String>> {
-        Ok(self.list_thread_id_page(query).await?.ids)
-    }
-
-    /// Like [`Self::list_thread_ids`], but also returns the token for the page after this one
-    /// and Gmail's size estimate, which infinite scrolling needs to keep going.
     pub async fn list_thread_id_page(&self, query: &ThreadQuery) -> Result<IdPage> {
         let max = query.max_results.to_string();
         let mut params: Vec<(&str, &str)> = vec![
