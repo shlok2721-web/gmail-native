@@ -17,12 +17,40 @@ pub struct HistoryList {
     #[serde(default)]
     pub history: Vec<HistoryRef>,
     pub history_id: Option<String>,
+    pub next_page_token: Option<String>,
 }
 
-/// One Gmail history entry. The poller only tests whether the history array is empty,
-/// so unknown fields (including Gmail's entry id) are deliberately ignored.
+/// One Gmail history entry. The cheap "did anything change?" poll in
+/// `actions::history_changed` only tests whether the history array is empty and ignores
+/// every field; `gmail::history`'s real incremental sync reads the thread ids out of
+/// each change kind (message added/removed/relabelled) to know which cached threads to
+/// refresh, without caring exactly what changed about them — a refetch (`threads.get`)
+/// is simpler and more robust than trying to replay the diff.
 #[derive(Debug, Deserialize)]
-pub struct HistoryRef {}
+#[serde(rename_all = "camelCase")]
+pub struct HistoryRef {
+    #[serde(default, rename = "messagesAdded")]
+    pub messages_added: Vec<HistoryMessageRef>,
+    #[serde(default, rename = "messagesDeleted")]
+    pub messages_deleted: Vec<HistoryMessageRef>,
+    #[serde(default, rename = "labelsAdded")]
+    pub labels_added: Vec<HistoryMessageRef>,
+    #[serde(default, rename = "labelsRemoved")]
+    pub labels_removed: Vec<HistoryMessageRef>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryMessageRef {
+    pub message: HistoryMessageId,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryMessageId {
+    pub id: String,
+    pub thread_id: String,
+}
 
 #[derive(Debug, Deserialize)]
 pub struct LabelList {

@@ -326,6 +326,8 @@ pub struct Draft {
     pub body: String,
     pub attachments: Vec<Attachment>,
     pub reply: Option<ReplyContext>,
+    /// Interpret the body as Markdown and send a sanitized HTML alternative.
+    pub markdown: bool,
     /// The draft was written elsewhere with rich formatting; saving it here flattens it
     /// to plain text. Shown to the user as a banner.
     pub lossy_html: bool,
@@ -367,6 +369,7 @@ impl Draft {
             && self.subject.trim() == baseline.subject.trim()
             && self.body.trim() == baseline.body.trim()
             && self.attachments == baseline.attachments
+            && self.markdown == baseline.markdown
     }
 
     /// Header safety and address sanity; run before every save and send.

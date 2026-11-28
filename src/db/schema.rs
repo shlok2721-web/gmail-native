@@ -1,0 +1,125 @@
+//! Schema and migrations for the per-account SQLCipher cache.
+//!
+//! One connection, `PRAGMA user_version` tracks the schema version; `MIGRATIONS[i]` is
+//! the SQL that moves the database from version `i` to `i + 1`. New migrations are only
+//! ever appended; nothing here rewrites or drops a previous migration.
+//!
+//! Layout:
+//! * `threads` / `messages` — the cached conversation and message data (upserted,
+//!   keyed by Gmail's own ids, so re-syncing the same thread is never a duplicate row).
+//! * `labels` — the user's label list (small; refetched whole on every sync).
+//! * `cached_threads` — which *view* (a mailbox + optional category, or a search) a
+//!   thread currently belongs to, and the rank it was last seen at. This is what the
+//!   "keep only the newest N" cap in Settings prunes: a thread can be the newest item in
+//!   one view and long gone from another, so membership — not the thread row itself —
+//!   is what gets capped and pruned per view.
+//! * `messages_fts` — an FTS5 index (`content=` external-content, so the indexed text is
+//!   not duplicated on disk) kept in sync with `messages` by triggers, for offline search.
+//! * `sync_state` — a small key/value table; today just the Gmail `historyId` that
+//!   incremental sync resumes from.
+
+use rusqlite::Connection;
+
+pub const CURRENT_VERSION: i32 = 1;
+
+/// `MIGRATIONS[0]` takes a fresh (version 0) database to version 1, and so on.
+/// Each entry runs inside one transaction (see `db::migrate`).
+pub const MIGRATIONS: &[&str] = &[
+    // v0 -> v1
+    r#"
+    CREATE TABLE threads (
+        id              TEXT PRIMARY KEY,
+        subject         TEXT NOT NULL DEFAULT '',
+        snippet         TEXT NOT NULL DEFAULT '',
+        participants    TEXT NOT NULL DEFAULT '[]', -- JSON array of display strings
+        last_message_at INTEGER NOT NULL,            -- unix seconds, UTC
+        message_count   INTEGER NOT NULL DEFAULT 1,
+        unread          INTEGER NOT NULL DEFAULT 0,  -- 0/1
+        starred         INTEGER NOT NULL DEFAULT 0,  -- 0/1
+        label_ids       TEXT NOT NULL DEFAULT '[]',  -- JSON array of Gmail label ids
+        snoozed_until   INTEGER,                     -- unix seconds, UTC; NULL if not snoozed
+        cached_at       INTEGER NOT NULL              -- when this row was last refreshed
+    );
+
+    CREATE TABLE messages (
+        id              TEXT PRIMARY KEY,
+        thread_id       TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        from_name       TEXT NOT NULL DEFAULT '',
+        from_email      TEXT NOT NULL DEFAULT '',
+        to_json         TEXT NOT NULL DEFAULT '[]',
+        cc_json         TEXT NOT NULL DEFAULT '[]',
+        subject         TEXT NOT NULL DEFAULT '',
+        snippet         TEXT NOT NULL DEFAULT '',
+        body_text       TEXT,                        -- NULL until the body has been fetched
+        body_html       TEXT,                         -- NULL until fetched / if plain-text only
+        sent_at         INTEGER NOT NULL,
+        label_ids       TEXT NOT NULL DEFAULT '[]',
+        is_draft        INTEGER NOT NULL DEFAULT 0,
+        attachments_json TEXT NOT NULL DEFAULT '[]',
+        cached_at       INTEGER NOT NULL
+    );
+    CREATE INDEX messages_thread_id_idx ON messages(thread_id);
+
+    CREATE TABLE labels (
+        id   TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        data TEXT NOT NULL DEFAULT '{}' -- JSON: type, colour, nesting, etc.
+    );
+
+    -- Per-view (mailbox/category/search) membership and ordering. Capped and pruned by
+    -- `cache::prune_view`; a thread with no remaining membership row anywhere is garbage
+    -- (see `cache::collect_garbage`), not before.
+    CREATE TABLE cached_threads (
+        view_key  TEXT NOT NULL,
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        rank      INTEGER NOT NULL, -- 0 = newest in this view
+        PRIMARY KEY (view_key, thread_id)
+    );
+    CREATE INDEX cached_threads_view_rank_idx ON cached_threads(view_key, rank);
+
+    CREATE TABLE sync_state (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+
+    -- External-content FTS5 table: the indexed text lives only in `messages`, this just
+    -- holds the inverted index, kept current by the triggers below.
+    CREATE VIRTUAL TABLE messages_fts USING fts5(
+        subject, body_text, from_name, from_email,
+        content='messages', content_rowid='rowid', tokenize='porter unicode61'
+    );
+
+    CREATE TRIGGER messages_fts_insert AFTER INSERT ON messages BEGIN
+        INSERT INTO messages_fts(rowid, subject, body_text, from_name, from_email)
+        VALUES (new.rowid, new.subject, coalesce(new.body_text, ''), new.from_name, new.from_email);
+    END;
+
+    CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, subject, body_text, from_name, from_email)
+        VALUES ('delete', old.rowid, old.subject, coalesce(old.body_text, ''), old.from_name, old.from_email);
+    END;
+
+    CREATE TRIGGER messages_fts_update AFTER UPDATE ON messages BEGIN
+        INSERT INTO messages_fts(messages_fts, rowid, subject, body_text, from_name, from_email)
+        VALUES ('delete', old.rowid, old.subject, coalesce(old.body_text, ''), old.from_name, old.from_email);
+        INSERT INTO messages_fts(rowid, subject, body_text, from_name, from_email)
+        VALUES (new.rowid, new.subject, coalesce(new.body_text, ''), new.from_name, new.from_email);
+    END;
+    "#,
+];
+
+/// Runs every migration between the database's current `user_version` and
+/// [`CURRENT_VERSION`], each in its own transaction. A fresh database starts at 0, so
+/// this also performs first-run setup.
+pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
+    let mut version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    while (version as usize) < MIGRATIONS.len() {
+        let sql = MIGRATIONS[version as usize];
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        version += 1;
+        tx.pragma_update(None, "user_version", version)?;
+        tx.commit()?;
+    }
+    Ok(())
+}

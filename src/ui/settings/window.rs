@@ -10,7 +10,7 @@ use relm4::adw::prelude::*;
 use relm4::prelude::*;
 use relm4::{adw, gtk};
 
-use crate::config::{ColorSchemePref, Config, Density, ReadingPane, UNDO_DELAYS};
+use crate::config::{ColorSchemePref, Config, Density, ReadingPane, CACHE_SIZE_CHOICES, UNDO_DELAYS};
 use crate::models::label::{validate_label_name, Category, Label, LabelId};
 use crate::models::notify::{NotifyContent, NotifyScope, NotifySettings};
 use crate::ui::icon_button;
@@ -38,6 +38,7 @@ pub enum SettingsOutput {
     ReadingPane(ReadingPane),
     Tab { category: Category, enabled: bool },
     UndoDelay(u32),
+    CacheSize(u32),
     Notifications(NotifySettings),
     Background(bool),
     CreateLabel(String),
@@ -214,6 +215,37 @@ impl SimpleComponent for SettingsWindow {
             },
         ));
         general.add(&sending);
+
+        let cache = adw::PreferencesGroup::new();
+        cache.set_title("Mail cache");
+        let selected_cache_size = config.sync.clamped_max_cached_messages();
+        let mut cache_sizes = CACHE_SIZE_CHOICES.to_vec();
+        if !cache_sizes.contains(&selected_cache_size) {
+            cache_sizes.push(selected_cache_size);
+            cache_sizes.sort_unstable();
+        }
+        let cache_labels: Vec<String> = cache_sizes
+            .iter()
+            .map(|count| format!("{count} conversations"))
+            .collect();
+        let cache_choices: Vec<(&str, u32)> = cache_labels
+            .iter()
+            .zip(cache_sizes.iter())
+            .map(|(label, count)| (label.as_str(), *count))
+            .collect();
+        cache.add(&combo_row(
+            "Conversations kept per view",
+            Some("Newest conversations are kept synced locally for each mailbox. Older mail remains available through Gmail search."),
+            &cache_choices,
+            selected_cache_size,
+            {
+                let sender = sender.clone();
+                move |count| {
+                    let _ = sender.output(SettingsOutput::CacheSize(count));
+                }
+            },
+        ));
+        general.add(&cache);
         root.add(&general);
 
         // ---- Notifications ----------------------------------------------------------------

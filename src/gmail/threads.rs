@@ -93,6 +93,31 @@ impl ThreadQuery {
 }
 
 impl GmailClient {
+    /// Just the ids (`threads.list`, 10 units, one call) — no detail fetches. Used by
+    /// `crate::sync`, which controls its own batching/caching of the `threads.get`
+    /// calls instead of the bounded-concurrency-8 fan-out `list_thread_page` does below.
+    pub async fn list_thread_ids(&self, query: &ThreadQuery) -> Result<Vec<String>> {
+        let max = query.max_results.to_string();
+        let mut params: Vec<(&str, &str)> = vec![
+            ("maxResults", max.as_str()),
+            ("fields", "threads(id),nextPageToken,resultSizeEstimate"),
+        ];
+        for id in &query.label_ids {
+            params.push(("labelIds", id.as_str()));
+        }
+        if let Some(q) = &query.q {
+            params.push(("q", q.as_str()));
+        }
+        if query.include_spam_trash {
+            params.push(("includeSpamTrash", "true"));
+        }
+        if let Some(token) = &query.page_token {
+            params.push(("pageToken", token.as_str()));
+        }
+        let list: ThreadList = self.get("/users/me/threads", &params).await?;
+        Ok(list.threads.into_iter().map(|thread| thread.id).collect())
+    }
+
     /// `threads.list` followed by bounded-concurrency `threads.get` for each row.
     pub async fn list_thread_page(&self, query: &ThreadQuery, me: &str) -> Result<ThreadPage> {
         let max = query.max_results.to_string();

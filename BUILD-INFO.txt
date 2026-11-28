@@ -1,0 +1,6 @@
+Application: gmail-native
+Version: 0.5.0
+Commit: 2961846b7b3d2ec3f7fc8465b4513bcc1f38a35b
+Workflow run: 46102317419
+Target: x86_64-unknown-linux-gnu
+Build profile: release

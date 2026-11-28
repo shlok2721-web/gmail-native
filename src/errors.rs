@@ -37,6 +37,9 @@ pub enum AppError {
     #[error("secret storage error: {0}")]
     Keyring(String),
 
+    #[error("local cache error: {0}")]
+    Db(String),
+
     #[error("unexpected response from Gmail")]
     Decode,
 
@@ -48,6 +51,12 @@ impl From<reqwest::Error> for AppError {
     fn from(error: reqwest::Error) -> Self {
         // Strip the URL: it can contain the user's search query.
         AppError::Http(error.without_url())
+    }
+}
+
+impl From<rusqlite::Error> for AppError {
+    fn from(error: rusqlite::Error) -> Self {
+        AppError::Db(error.to_string())
     }
 }
 
@@ -82,6 +91,11 @@ impl AppError {
             AppError::Draft(error) => error.to_string(),
             AppError::Keyring(message) => {
                 format!("Couldn't use the system keyring (Secret Service): {message}")
+            }
+            AppError::Db(_) => {
+                "Couldn't read or write the local message cache. Mail still works over the \
+                 network, but it will reload from Gmail each time until this is fixed."
+                    .to_owned()
             }
             other => other.to_string(),
         }

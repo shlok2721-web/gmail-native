@@ -1,0 +1,744 @@
+//! GTK/Pango renderer for a deliberately limited email HTML subset.
+//!
+//! HTML is sanitized before parsing and again here. GTK widgets provide block structure;
+//! Pango markup is used only for text runs. This is not a browser engine: layout CSS,
+//! scripts, forms, frames and external stylesheets are never interpreted.
+
+use std::cell::RefCell;
+use std::collections::HashSet;
+
+use relm4::gtk::prelude::*;
+use relm4::{gdk, gio, glib, gtk};
+use url::Url;
+
+use crate::models::body::InlineImage;
+
+use super::images::ImageLoader;
+use super::parse::Node;
+use super::style::Computed;
+
+const MAX_RENDERED_ELEMENTS: usize = 5_000;
+const MAX_TABLE_ROWS: usize = 100;
+const MAX_TABLE_COLUMNS: usize = 20;
+const MAX_DYNAMIC_BACKGROUND_COLORS: usize = 256;
+
+thread_local! {
+    static BACKGROUND_COLORS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    static BACKGROUND_PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
+}
+
+/// Adds a generated CSS class for an already-normalized colour. The class name contains
+/// only hex digits, so neither email CSS nor HTML can inject stylesheet syntax here.
+fn background_class(raw_color: &str) -> Option<String> {
+    let display = gdk::Display::default()?;
+    let color = super::style::parse_color(raw_color)?;
+    let hex = color.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let class = format!("gm-html-bg-{}", hex.to_ascii_lowercase());
+    let inserted = BACKGROUND_COLORS.with(|colors| {
+        let mut colors = colors.borrow_mut();
+        if colors.contains(&color) {
+            return Some(false);
+        }
+        if colors.len() >= MAX_DYNAMIC_BACKGROUND_COLORS {
+            return None;
+        }
+        colors.insert(color);
+        Some(true)
+    })?;
+    if inserted {
+        let css = BACKGROUND_COLORS.with(|colors| {
+            let mut colors: Vec<_> = colors.borrow().iter().cloned().collect();
+            colors.sort_unstable();
+            colors
+                .into_iter()
+                .filter_map(|color| {
+                    let hex = color.strip_prefix('#')?;
+                    Some(format!(".gm-html-bg-{hex} {{ background-color: {color}; }}"))
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+        BACKGROUND_PROVIDER.with(|provider| {
+            let mut provider = provider.borrow_mut();
+            let provider = provider.get_or_insert_with(|| {
+                let provider = gtk::CssProvider::new();
+                gtk::style_context_add_provider_for_display(
+                    &display,
+                    &provider,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                );
+                provider
+            });
+            provider.load_from_string(&css);
+        });
+    }
+    Some(class)
+}
+
+fn apply_background(widget: &impl IsA<gtk::Widget>, style: &Computed) {
+    if let Some(color) = style.background.as_deref() {
+        if let Some(class) = background_class(color) {
+            widget.add_css_class(&class);
+        }
+    }
+}
+
+fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    attrs
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+fn safe_link(raw: &str) -> Option<String> {
+    let parsed = Url::parse(raw.trim()).ok()?;
+    matches!(parsed.scheme(), "http" | "https" | "mailto").then(|| raw.trim().to_owned())
+}
+
+fn clean_text(text: &str, preformatted: bool) -> String {
+    text.chars()
+        .filter(|ch| !ch.is_control() || *ch == '\n' || (preformatted && *ch == '\t'))
+        .collect()
+}
+
+fn pango_attrs(style: &Computed) -> Vec<String> {
+    let mut attrs = Vec::new();
+    if let Some(color) = &style.color {
+        attrs.push(format!("foreground=\"{color}\""));
+    }
+    if let Some(background) = &style.background {
+        attrs.push(format!("background=\"{background}\""));
+    }
+    if style.bold {
+        attrs.push("weight=\"bold\"".to_owned());
+    }
+    if style.italic {
+        attrs.push("style=\"italic\"".to_owned());
+    }
+    if style.underline {
+        attrs.push("underline=\"single\"".to_owned());
+    }
+    if style.strike {
+        attrs.push("strikethrough=\"true\"".to_owned());
+    }
+    if style.mono {
+        attrs.push("font_family=\"monospace\"".to_owned());
+    }
+    if let Some(size) = style.pango_size() {
+        attrs.push(format!("size=\"{size}\""));
+    }
+    attrs
+}
+
+fn append_run(text: &str, style: &Computed, link: Option<&str>, out: &mut String) {
+    if text.is_empty() {
+        return;
+    }
+    let escaped = glib::markup_escape_text(text);
+    if let Some(href) = link {
+        let href = glib::markup_escape_text(href);
+        out.push_str("<a href=\"");
+        out.push_str(href.as_str());
+        out.push_str("\">");
+    }
+    let attrs = pango_attrs(style);
+    if attrs.is_empty() {
+        out.push_str(escaped.as_str());
+    } else {
+        out.push_str("<span ");
+        out.push_str(&attrs.join(" "));
+        out.push('>');
+        out.push_str(escaped.as_str());
+        out.push_str("</span>");
+    }
+    if link.is_some() {
+        out.push_str("</a>");
+    }
+}
+
+#[derive(Default)]
+struct InlineBuffer {
+    markup: String,
+    pending_space: bool,
+}
+
+impl InlineBuffer {
+    fn push_text(&mut self, raw: &str, style: &Computed, link: Option<&str>, preformatted: bool) {
+        let text = clean_text(raw, preformatted);
+        if text.is_empty() {
+            return;
+        }
+        if preformatted {
+            append_run(&text, style, link, &mut self.markup);
+            self.pending_space = false;
+            return;
+        }
+
+        let leading_space = text.chars().next().is_some_and(char::is_whitespace);
+        let trailing_space = text.chars().next_back().is_some_and(char::is_whitespace);
+        let mut words = text.split_whitespace().peekable();
+        while let Some(word) = words.next() {
+            if (self.pending_space || (leading_space && self.markup.is_empty()))
+                && !self.markup.is_empty()
+            {
+                append_run(" ", style, link, &mut self.markup);
+            }
+            append_run(word, style, link, &mut self.markup);
+            self.pending_space = words.peek().is_some() || trailing_space;
+        }
+        if words.peek().is_none() && text.trim().is_empty() {
+            self.pending_space = !self.markup.is_empty();
+        }
+    }
+
+    fn push_break(&mut self) {
+        self.pending_space = false;
+        self.markup.push('\n');
+    }
+
+    fn flush(&mut self, parent: &gtk::Box, align: Option<&str>, preformatted: bool) {
+        // Whitespace that ended an inline run is collapsed rather than becoming a
+        // visible trailing space at a paragraph or image boundary.
+        self.pending_space = false;
+        if self.markup.is_empty() {
+            return;
+        }
+        let label = gtk::Label::new(None);
+        label.set_use_markup(true);
+        label.set_markup(&self.markup);
+        label.set_xalign(0.0);
+        label.set_wrap(!preformatted);
+        label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        label.set_selectable(true);
+        label.set_hexpand(!preformatted);
+        apply_alignment(&label, align);
+        label.add_css_class(if preformatted {
+            "gm-html-pre"
+        } else {
+            "gm-message-html-text"
+        });
+        connect_safe_links(&label);
+        parent.append(&label);
+        self.markup.clear();
+    }
+}
+
+fn apply_alignment(label: &gtk::Label, align: Option<&str>) {
+    match align.unwrap_or("left") {
+        "center" => label.set_xalign(0.5),
+        "right" => label.set_xalign(1.0),
+        "justify" => {
+            label.set_xalign(0.0);
+            label.set_justify(gtk::Justification::Fill);
+        }
+        _ => label.set_xalign(0.0),
+    }
+}
+
+fn connect_safe_links(label: &gtk::Label) {
+    label.connect_activate_link(|_, uri| {
+        let allowed = Url::parse(uri)
+            .ok()
+            .is_some_and(|url| matches!(url.scheme(), "http" | "https" | "mailto"));
+        if allowed {
+            if let Err(error) =
+                gio::AppInfo::launch_default_for_uri(uri, gio::AppLaunchContext::NONE)
+            {
+                tracing::debug!(%error, "could not open an email link");
+            }
+        }
+        glib::Propagation::Stop
+    });
+}
+
+fn is_block(tag: &str) -> bool {
+    matches!(
+        tag,
+        "p" | "div"
+            | "center"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "blockquote"
+            | "pre"
+            | "ul"
+            | "ol"
+            | "li"
+            | "table"
+            | "tr"
+            | "hr"
+    )
+}
+
+fn dimension(attrs: &[(String, String)], name: &str) -> i32 {
+    attr(attrs, name)
+        .and_then(|value| {
+            let value = value.trim();
+            let value = value
+                .strip_suffix("px")
+                .or_else(|| value.strip_suffix("PX"))
+                .unwrap_or(value)
+                .trim();
+            (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| value.parse::<i32>().ok())
+                .flatten()
+        })
+        .filter(|value| *value > 0)
+        .map(|value| value.min(1200))
+        .unwrap_or(-1)
+}
+
+struct RenderContext<'a> {
+    inline_images: &'a [InlineImage],
+    image_loader: ImageLoader,
+    rendered_elements: usize,
+}
+
+impl<'a> RenderContext<'a> {
+    fn new(message_id: &str, inline_images: &'a [InlineImage]) -> Self {
+        Self {
+            inline_images,
+            image_loader: ImageLoader::new(message_id),
+            rendered_elements: 0,
+        }
+    }
+
+    fn within_budget(&mut self) -> bool {
+        self.rendered_elements += 1;
+        self.rendered_elements <= MAX_RENDERED_ELEMENTS
+    }
+}
+
+fn append_image(
+    attrs: &[(String, String)],
+    parent: &gtk::Box,
+    link: Option<&str>,
+    context: &mut RenderContext<'_>,
+    inherited: &Computed,
+) {
+    let src = attr(attrs, "src").unwrap_or_default();
+    let alt = attr(attrs, "alt").unwrap_or("Image");
+    let width = dimension(attrs, "width");
+    let height = dimension(attrs, "height");
+    let widget = if src
+        .get(..4)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("cid:"))
+    {
+        let cid = &src[4..];
+        let cid = cid
+            .trim()
+            .trim_start_matches('<')
+            .trim_end_matches('>');
+        context
+            .inline_images
+            .iter()
+            .find(|image| image.cid.eq_ignore_ascii_case(cid))
+            .and_then(|image| context.image_loader.inline_picture(image, width, height))
+            .or_else(|| {
+                let label = gtk::Label::new(Some(alt));
+                label.set_xalign(0.0);
+                Some(label.upcast())
+            })
+    } else {
+        context
+            .image_loader
+            .remote_picture(src, alt, width, height)
+            .or_else(|| {
+                let label = gtk::Label::new(Some(alt));
+                label.set_xalign(0.0);
+                Some(label.upcast())
+            })
+    };
+    if let Some(widget) = widget {
+        if let Some(href) = link {
+            // The image remains non-interactive for untrusted/unsupported link schemes.
+            if safe_link(href).is_some() {
+                let button = gtk::LinkButton::with_label(href, alt);
+                button.set_child(Some(&widget));
+                button.add_css_class("flat");
+                parent.append(&button);
+                return;
+            }
+        }
+        if inherited.align.as_deref() == Some("center") {
+            widget.set_halign(gtk::Align::Center);
+        }
+        parent.append(&widget);
+    }
+}
+
+fn render_flow(
+    nodes: &[Node],
+    parent: &gtk::Box,
+    inherited: &Computed,
+    link: Option<&str>,
+    preformatted: bool,
+    context: &mut RenderContext<'_>,
+) {
+    let mut inline = InlineBuffer::default();
+    for node in nodes {
+        if !context.within_budget() {
+            break;
+        }
+        match node {
+            Node::Text(text) => inline.push_text(text, inherited, link, preformatted),
+            Node::Element {
+                tag,
+                attrs,
+                children,
+            } => {
+                if matches!(tag.as_str(), "html" | "head" | "body") {
+                    render_flow(children, parent, inherited, link, preformatted, context);
+                    continue;
+                }
+                if tag == "br" {
+                    inline.push_break();
+                    continue;
+                }
+                if tag == "img" {
+                    inline.flush(parent, inherited.align.as_deref(), preformatted);
+                    append_image(attrs, parent, link, context, inherited);
+                    continue;
+                }
+                if tag == "hr" {
+                    inline.flush(parent, inherited.align.as_deref(), preformatted);
+                    let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+                    parent.append(&separator);
+                    continue;
+                }
+                if is_block(tag) {
+                    inline.flush(parent, inherited.align.as_deref(), preformatted);
+                    render_block(tag, attrs, children, parent, inherited, context);
+                    continue;
+                }
+
+                let style = inherited.child(tag, attrs);
+                let child_link = if tag == "a" {
+                    attr(attrs, "href")
+                        .and_then(safe_link)
+                        .or_else(|| link.map(str::to_owned))
+                } else {
+                    link.map(str::to_owned)
+                };
+                render_inline_nodes(
+                    children,
+                    &style,
+                    child_link.as_deref(),
+                    preformatted,
+                    parent,
+                    &mut inline,
+                    context,
+                );
+            }
+        }
+    }
+    inline.flush(parent, inherited.align.as_deref(), preformatted);
+}
+
+fn render_inline_nodes(
+    nodes: &[Node],
+    inherited: &Computed,
+    link: Option<&str>,
+    preformatted: bool,
+    parent: &gtk::Box,
+    inline: &mut InlineBuffer,
+    context: &mut RenderContext<'_>,
+) {
+    for node in nodes {
+        if !context.within_budget() {
+            break;
+        }
+        match node {
+            Node::Text(text) => inline.push_text(text, inherited, link, preformatted),
+            Node::Element {
+                tag,
+                attrs,
+                children,
+            } => {
+                if tag == "br" {
+                    inline.push_break();
+                } else if matches!(tag.as_str(), "html" | "head" | "body") {
+                    render_inline_nodes(
+                        children,
+                        inherited,
+                        link,
+                        preformatted,
+                        parent,
+                        inline,
+                        context,
+                    );
+                } else if tag == "img" || is_block(tag) {
+                    // HTML5 parsing normally repairs block elements out of inline elements.
+                    // Keep a defensive native-widget path for fragments that still contain
+                    // one, rather than emitting malformed Pango markup.
+                    inline.flush(parent, inherited.align.as_deref(), preformatted);
+                    let style = inherited.child(tag, attrs);
+                    let child_link = if tag == "a" {
+                        attr(attrs, "href").and_then(safe_link).or_else(|| link.map(str::to_owned))
+                    } else {
+                        link.map(str::to_owned)
+                    };
+                    if tag == "img" {
+                        append_image(attrs, parent, child_link.as_deref(), context, &style);
+                    } else {
+                        render_block(tag, attrs, children, parent, &style, context);
+                    }
+                } else {
+                    let style = inherited.child(tag, attrs);
+                    let child_link = if tag == "a" {
+                        attr(attrs, "href").and_then(safe_link).or_else(|| link.map(str::to_owned))
+                    } else {
+                        link.map(str::to_owned)
+                    };
+                    render_inline_nodes(
+                        children,
+                        &style,
+                        child_link.as_deref(),
+                        preformatted,
+                        parent,
+                        inline,
+                        context,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn render_block(
+    tag: &str,
+    attrs: &[(String, String)],
+    children: &[Node],
+    parent: &gtk::Box,
+    inherited: &Computed,
+    context: &mut RenderContext<'_>,
+) {
+    let style = inherited.child(tag, attrs);
+    match tag {
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            let block = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            render_flow(children, &block, &style, None, false, context);
+            block.set_margin_top(5);
+            block.set_margin_bottom(3);
+            apply_background(&block, &style);
+            parent.append(&block);
+        }
+        "blockquote" => {
+            let quote = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            quote.add_css_class("gm-html-quote");
+            quote.set_margin_start(12);
+            render_flow(children, &quote, &style, None, false, context);
+            apply_background(&quote, &style);
+            parent.append(&quote);
+        }
+        "ul" | "ol" => render_list(tag == "ol", children, parent, &style, context),
+        "li" => {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let marker = gtk::Label::new(Some("•"));
+            marker.set_valign(gtk::Align::Start);
+            row.append(&marker);
+            apply_background(&row, &style);
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            content.set_hexpand(true);
+            render_flow(children, &content, &style, None, false, context);
+            row.append(&content);
+            parent.append(&row);
+        }
+        "pre" => {
+            let mut inline = InlineBuffer::default();
+            collect_preformatted(children, &style, &mut inline, context);
+            inline.flush(parent, style.align.as_deref(), true);
+        }
+        "table" => render_table(children, parent, &style, context),
+        "tr" => {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            render_flow(children, &row, &style, None, false, context);
+            apply_background(&row, &style);
+            parent.append(&row);
+        }
+        "p" | "div" | "center" => {
+            let block = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            block.set_margin_top(2);
+            block.set_margin_bottom(2);
+            render_flow(children, &block, &style, None, false, context);
+            apply_background(&block, &style);
+            if block.first_child().is_some() {
+                parent.append(&block);
+            }
+        }
+        _ => render_flow(children, parent, &style, None, false, context),
+    }
+}
+
+fn collect_preformatted(
+    nodes: &[Node],
+    inherited: &Computed,
+    inline: &mut InlineBuffer,
+    context: &mut RenderContext<'_>,
+) {
+    for node in nodes {
+        if !context.within_budget() {
+            break;
+        }
+        match node {
+            Node::Text(text) => inline.push_text(text, inherited, None, true),
+            Node::Element { tag, children, .. } if tag == "br" => inline.push_break(),
+            Node::Element { children, .. } => collect_preformatted(children, inherited, inline, context),
+        }
+    }
+}
+
+fn render_list(
+    ordered: bool,
+    children: &[Node],
+    parent: &gtk::Box,
+    style: &Computed,
+    context: &mut RenderContext<'_>,
+) {
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    apply_background(&list, style);
+    let mut number = 1usize;
+    for child in children {
+        let Node::Element { tag, attrs, children } = child else {
+            continue;
+        };
+        if tag != "li" {
+            continue;
+        }
+        if !context.within_budget() {
+            break;
+        }
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let marker_text = if ordered {
+            let marker = format!("{number}.");
+            number += 1;
+            marker
+        } else {
+            "•".to_owned()
+        };
+        let marker = gtk::Label::new(Some(&marker_text));
+        marker.set_valign(gtk::Align::Start);
+        marker.set_width_chars(3);
+        row.append(&marker);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        content.set_hexpand(true);
+        let item_style = style.child(tag, attrs);
+        apply_background(&row, &item_style);
+        render_flow(children, &content, &item_style, None, false, context);
+        row.append(&content);
+        list.append(&row);
+    }
+    parent.append(&list);
+}
+
+fn collect_table_rows<'a>(nodes: &'a [Node], rows: &mut Vec<&'a Node>) {
+    for node in nodes {
+        if rows.len() >= MAX_TABLE_ROWS {
+            return;
+        }
+        match node {
+            Node::Element { tag, .. } if tag == "tr" => rows.push(node),
+            Node::Element { tag, children, .. } if matches!(tag.as_str(), "thead" | "tbody" | "tfoot") => {
+                collect_table_rows(children, rows);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn render_table(
+    children: &[Node],
+    parent: &gtk::Box,
+    style: &Computed,
+    context: &mut RenderContext<'_>,
+) {
+    let mut rows = Vec::new();
+    collect_table_rows(children, &mut rows);
+    if rows.is_empty() {
+        return;
+    }
+    let grid = gtk::Grid::new();
+    grid.set_row_spacing(4);
+    grid.set_column_spacing(8);
+    grid.set_hexpand(true);
+    grid.add_css_class("gm-html-table");
+    apply_background(&grid, style);
+    for (row_index, row) in rows.into_iter().enumerate() {
+        let Node::Element { attrs: row_attrs, children, .. } = row else {
+            continue;
+        };
+        let row_style = style.child("tr", row_attrs);
+        let mut column = 0usize;
+        for cell in children {
+            let Node::Element { tag, attrs, children } = cell else {
+                continue;
+            };
+            if !matches!(tag.as_str(), "td" | "th") || column >= MAX_TABLE_COLUMNS {
+                continue;
+            }
+            if !context.within_budget() {
+                break;
+            }
+            let remaining_columns = MAX_TABLE_COLUMNS.saturating_sub(column).max(1);
+            let span = attr(attrs, "colspan")
+                .and_then(|raw| raw.parse::<usize>().ok())
+                .unwrap_or(1)
+                .clamp(1, 5)
+                .min(remaining_columns);
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            content.set_hexpand(true);
+            content.add_css_class("gm-html-table-cell");
+            let mut cell_style = row_style.child(tag, attrs);
+            if cell_style.background.is_none() {
+                cell_style.background = row_style.background.clone();
+            }
+            if tag == "th" {
+                cell_style.bold = true;
+            }
+            apply_background(&content, &cell_style);
+            render_flow(children, &content, &cell_style, None, false, context);
+            grid.attach(
+                &content,
+                column as i32,
+                row_index as i32,
+                span as i32,
+                1,
+            );
+            column = column.saturating_add(span as usize);
+        }
+    }
+    parent.append(&grid);
+}
+
+/// Renders sanitized HTML into a selectable native widget tree. Invalid/empty HTML returns
+/// `None`, allowing the caller to retain the plain-text fallback.
+pub fn render(
+    html: &str,
+    message_id: &str,
+    inline_images: &[InlineImage],
+) -> Option<gtk::Widget> {
+    let safe = super::sanitize::sanitize(html);
+    if safe.is_empty() {
+        return None;
+    }
+    let nodes = super::parse::parse(&safe);
+    if nodes.is_empty() {
+        return None;
+    }
+
+    let mut context = RenderContext::new(message_id, inline_images);
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 5);
+    body.set_hexpand(true);
+    render_flow(&nodes, &body, &Computed::default(), None, false, &mut context);
+    if let Some(consent) = context.image_loader.finish() {
+        consent.add_css_class("gm-image-consent");
+        body.append(&consent);
+    }
+    body.first_child().map(|_| body.upcast())
+}

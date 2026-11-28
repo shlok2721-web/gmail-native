@@ -445,3 +445,36 @@ paned .gm-conversation-title {
   color: @error_color;
   background-color: alpha(@error_color, 0.10);
 }
+
+/* Received HTML mail is shown as a neutral paper surface, not with app theme colours. */
+.gm-html-body {
+  background: #fff;
+  color: #1f1f1f;
+  border-radius: 8px;
+  padding: 12px;
+}
+.gm-html-body link {
+  color: #1a56db;
+}
+.gm-html-body .gm-message-html-text {
+  color: #1f1f1f;
+}
+.gm-html-body .gm-html-quote {
+  border-left: 3px solid alpha(#000, 0.2);
+  padding-left: 12px;
+}
+.gm-html-body .gm-html-table {
+  border-spacing: 0;
+}
+.gm-html-body .gm-html-table-cell {
+  padding: 4px;
+}
+.gm-html-body .gm-html-image {
+  min-width: 1px;
+  min-height: 1px;
+}
+.gm-html-body .gm-image-consent {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: alpha(#1a56db, 0.08);
+}

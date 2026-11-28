@@ -122,6 +122,40 @@ impl InboxSettings {
 /// Delays offered for undo-send, in seconds (0 = send immediately).
 pub const UNDO_DELAYS: [u32; 5] = [0, 5, 10, 20, 30];
 
+/// Choices offered in Settings for [`SyncSettings::max_cached_messages`]. The default
+/// (30) is deliberately small: this is a cap on how many of the *most recent*
+/// conversations per view are kept synced and fetched eagerly, not a hard limit on what
+/// Gmail holds. Older mail is always still reachable through search (`q=`), which goes
+/// straight to Gmail rather than the capped local cache.
+pub const CACHE_SIZE_CHOICES: [u32; 6] = [10, 20, 30, 50, 100, 200];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncSettings {
+    /// How many of the newest conversations per mailbox/category are kept fetched and
+    /// cached locally. Keeping this small is what makes the app feel fast: the first
+    /// screen never has to wait on more than this many `threads.get` calls, and the
+    /// local SQLite cache never has to hold (or FTS5-index) more rows than this times
+    /// the number of views a person actually visits.
+    pub max_cached_messages: u32,
+}
+
+impl Default for SyncSettings {
+    fn default() -> Self {
+        Self {
+            max_cached_messages: 30,
+        }
+    }
+}
+
+impl SyncSettings {
+    /// A hand-edited config may hold anything; keep it inside a sane range so a typo
+    /// cannot make the app try to cache zero or a million conversations.
+    pub fn clamped_max_cached_messages(&self) -> u32 {
+        self.max_cached_messages.clamp(5, 500)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ComposeSettings {
@@ -187,6 +221,7 @@ pub struct Config {
     pub reading_pane: ReadingPane,
     pub inbox: InboxSettings,
     pub notifications: NotifySettings,
+    pub sync: SyncSettings,
     /// Keep running (hidden) after the window is closed, so notifications and snoozed
     /// conversations keep working. Quit from the account menu or with Ctrl+Q.
     pub background: bool,
@@ -204,6 +239,7 @@ impl Default for Config {
             reading_pane: ReadingPane::default(),
             inbox: InboxSettings::default(),
             notifications: NotifySettings::default(),
+            sync: SyncSettings::default(),
             background: false,
         }
     }
@@ -255,6 +291,21 @@ impl Config {
         glib::user_data_dir()
             .join(env!("CARGO_PKG_NAME"))
             .join("snoozed.json")
+    }
+
+    /// The SQLCipher-encrypted mail cache (`db::open` creates it on first use).
+    /// One database per *account*, so switching accounts never mixes mail, and
+    /// sign-out can delete exactly the right file. `@` cannot appear in a filename, so
+    /// the email is only ever used after this escaping.
+    pub fn cache_db_path(account_email: &str) -> PathBuf {
+        let safe: String = account_email
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
+            .collect();
+        glib::user_data_dir()
+            .join(env!("CARGO_PKG_NAME"))
+            .join("cache")
+            .join(format!("{safe}.sqlite3"))
     }
 
     /// Loads the configuration; a missing or broken file yields defaults.

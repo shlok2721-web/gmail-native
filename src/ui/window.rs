@@ -9,6 +9,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
@@ -19,6 +21,7 @@ use relm4::{adw, gtk, Controller, Sender};
 
 use crate::app::APP_NAME;
 use crate::config::{ColorSchemePref, Config, Density, OAuthSettings, ReadingPane};
+use crate::db::cache;
 use crate::errors::AppError;
 use crate::gmail::auth::OAuthClient;
 use crate::gmail::bodies::{parse_draft, MAX_PREVIEW_BYTES};
@@ -45,6 +48,7 @@ use crate::models::thread::{ThreadId, ThreadPage, ThreadSummary};
 use crate::services::{self, notifications};
 use crate::session::{self, Session};
 use crate::store;
+use crate::sync::{self, IncrementalOutcome, Stage};
 use crate::ui;
 use crate::ui::compose::{ComposeInit, ComposeOutput, ComposeWindow, SendJob, SharedContacts};
 use crate::ui::conversation::{ConversationInput, ConversationOutput, ConversationView};
@@ -199,8 +203,10 @@ pub enum WindowInput {
         generation: u64,
         message: String,
     },
+    SyncFailedQuiet(String),
     // conversation
     OpenThread(ThreadId),
+    ConversationCached(Conversation),
     ConversationLoaded(Conversation),
     ConversationFailed {
         id: ThreadId,
@@ -264,6 +270,13 @@ pub enum WindowInput {
         changed: bool,
         history_id: Option<String>,
     },
+    IncrementalSynced {
+        generation: u64,
+        outcome: IncrementalOutcome,
+    },
+    ViewNeedsResync {
+        generation: u64,
+    },
     // M5: navigation, keys, settings
     GoTo(Mailbox),
     Shortcut(Command),
@@ -323,6 +336,20 @@ pub struct WindowWidgets {
 impl Window {
     fn is_inbox_view(&self) -> bool {
         self.query.is_none() && self.mailbox == Mailbox::System(SystemLabel::Inbox)
+    }
+
+    /// Stable identity for the currently selected cached view.
+    fn view_key(&self) -> String {
+        if let Some(query) = &self.query {
+            return cache::view_key_for_search(query);
+        }
+        let category = self
+            .is_inbox_view()
+            .then_some(self.category.gmail_id());
+        cache::view_key_for_mailbox(
+            self.mailbox.gmail_label_id().unwrap_or("ALL_MAIL"),
+            category,
+        )
     }
 
     fn persist(&self) {
@@ -447,7 +474,16 @@ impl Window {
     }
 
     /// Forgets the in-memory session and returns to the sign-in page.
-    fn clear_session(&mut self, state: SignInState) {
+    fn clear_session(&mut self, state: SignInState, wipe_cache: bool) {
+        // Consent and decoded remote/inline image textures are scoped to the current
+        // authenticated account and must not survive sign-out or token expiry.
+        crate::mail::html::images::forget_all();
+        let previous_session = self.session.take();
+        if wipe_cache {
+            if let Some(session) = previous_session {
+                relm4::spawn(session::wipe_cache(session));
+            }
+        }
         if let Some(poller) = self.poller.take() {
             poller.abort();
         }
@@ -466,7 +502,6 @@ impl Window {
         *self.contacts.borrow_mut() = Contacts::default();
         self.identities.clear();
         self.shown = None;
-        self.session = None;
         self.history_id = None;
         self.open_thread = None;
         self.open_labels.clear();
@@ -552,9 +587,47 @@ impl Window {
         if !quiet {
             self.inbox.emit(InboxInput::SetLoading);
         }
-        // The Snoozed view merges this app's schedule with conversations snoozed on gmail.com.
-        let local_snoozes = self.is_snoozed_view().then(|| self.snoozes.pairs());
         let input = Self::input(sender);
+        if self.page_index == 0 && !self.is_snoozed_view() && sync::is_cacheable(&query) {
+            let key = self.view_key();
+            let keep_n = self.config.sync.clamped_max_cached_messages();
+            let me = session.account.email_address.clone();
+            let delivered = Arc::new(AtomicBool::new(false));
+            let callback_delivered = delivered.clone();
+            relm4::spawn(async move {
+                let result = sync::load_view(
+                    &session.db,
+                    &session.client,
+                    &key,
+                    &query,
+                    &me,
+                    keep_n,
+                    |page| {
+                        callback_delivered.store(true, Ordering::Relaxed);
+                        input.emit(WindowInput::PageLoaded { generation, page });
+                        std::future::ready(())
+                    },
+                )
+                .await;
+                match result {
+                    Ok(()) => {}
+                    Err(error) if error.is_signed_out() => {
+                        input.emit(WindowInput::SessionExpired(error.user_message()))
+                    }
+                    Err(error) if delivered.load(Ordering::Relaxed) => {
+                        input.emit(WindowInput::SyncFailedQuiet(error.user_message()))
+                    }
+                    Err(error) => input.emit(WindowInput::PageFailed {
+                        generation,
+                        message: error.user_message(),
+                    }),
+                }
+            });
+            return;
+        }
+
+        // Searches, later pages and Snoozed are intentionally fetched directly from Gmail.
+        let local_snoozes = self.is_snoozed_view().then(|| self.snoozes.pairs());
         relm4::spawn(async move {
             let me = &session.account.email_address;
             let result = match &local_snoozes {
@@ -581,21 +654,35 @@ impl Window {
         self.open_thread = Some(id.clone());
         self.conversation.emit(ConversationInput::SetLoading);
 
+        let me = session.account.email_address.clone();
         let input = Self::input(sender);
+        let callback_input = input.clone();
         relm4::spawn(async move {
-            match session
-                .client
-                .get_conversation(&id, &session.account.email_address)
-                .await
-            {
-                Ok(conversation) => input.emit(WindowInput::ConversationLoaded(conversation)),
-                Err(error) if error.is_signed_out() => {
-                    input.emit(WindowInput::SessionExpired(error.user_message()))
+            let result = sync::load_conversation(
+                &session.db,
+                &session.client,
+                &id,
+                &me,
+                |conversation, stage| {
+                    let input = callback_input.clone();
+                    async move {
+                        match stage {
+                            Stage::Cached => input.emit(WindowInput::ConversationCached(conversation)),
+                            Stage::Fresh => input.emit(WindowInput::ConversationLoaded(conversation)),
+                        }
+                    }
+                },
+            )
+            .await;
+            if let Err(error) = result {
+                if error.is_signed_out() {
+                    input.emit(WindowInput::SessionExpired(error.user_message()));
+                } else {
+                    input.emit(WindowInput::ConversationFailed {
+                        id,
+                        message: error.user_message(),
+                    });
                 }
-                Err(error) => input.emit(WindowInput::ConversationFailed {
-                    id,
-                    message: error.user_message(),
-                }),
             }
         });
     }
@@ -692,7 +779,7 @@ impl Window {
         };
         let (id, input) = (message_id.to_owned(), Self::input(sender));
         relm4::spawn(async move {
-            let body = session.client.get_message_body(&id).await.ok();
+            let body = sync::load_body(&session.db, &session.client, &id).await.ok();
             input.emit(WindowInput::ComposeBodyReady {
                 message_id: id,
                 action,
@@ -1898,13 +1985,13 @@ impl SimpleComponent for Window {
                 self.signin.emit(SignInInput::SetState(state));
             }
             WindowInput::SessionExpired(message) => {
-                self.clear_session(SignInState::Failed(message));
+                self.clear_session(SignInState::Failed(message), true);
             }
             WindowInput::SignOutRequested => {
                 if let Some(session) = self.session.clone() {
                     relm4::spawn(session::sign_out(session));
                 }
-                self.clear_session(SignInState::Idle);
+                self.clear_session(SignInState::Idle, false);
             }
 
             // ---- navigation ----
@@ -1976,6 +2063,10 @@ impl SimpleComponent for Window {
                     self.inbox.emit(InboxInput::SetError(message));
                 }
             }
+            WindowInput::SyncFailedQuiet(message) => {
+                tracing::debug!(%message, "mailbox refresh failed after some messages were shown");
+                self.toast("Couldn't finish refreshing. Showing the available messages.");
+            }
 
             // ---- conversation ----
             WindowInput::OpenThread(id) => {
@@ -1985,9 +2076,40 @@ impl SimpleComponent for Window {
                     self.open_conversation(id, &sender);
                 }
             }
-            WindowInput::ConversationLoaded(conversation) => {
+            WindowInput::ConversationCached(conversation) => {
                 if self.open_thread.as_ref() == Some(&conversation.id) {
-                    // Like gmail.com, opening a conversation marks it as read.
+                    let me = self
+                        .session
+                        .as_ref()
+                        .map(|session| session.account.email_address.clone())
+                        .unwrap_or_default();
+                    // Cached headers are an instant placeholder only. Do not mark the
+                    // conversation read or launch body fetches until Gmail confirms it.
+                    self.shown = Some(conversation.clone());
+                    self.conversation
+                        .emit(ConversationInput::Show { conversation, me });
+                }
+            }
+            WindowInput::ConversationLoaded(mut conversation) => {
+                if self.open_thread.as_ref() == Some(&conversation.id) {
+                    // Preserve bodies already displayed from cache / an earlier response
+                    // while replacing stale headers with Gmail's current metadata.
+                    if let Some(previous) = self.shown.as_ref().filter(|old| old.id == conversation.id) {
+                        for message in &mut conversation.messages {
+                            if message.body.is_none() {
+                                if let Some(cached) = previous
+                                    .messages
+                                    .iter()
+                                    .find(|old| old.id == message.id)
+                                    .and_then(|old| old.body.as_ref())
+                                {
+                                    message.body = Some(cached.clone());
+                                }
+                            }
+                        }
+                    }
+
+                    // Like gmail.com, opening a confirmed conversation marks it as read.
                     if conversation.messages.iter().any(|m| m.unread) {
                         self.perform(
                             vec![conversation.id.clone()],
@@ -1999,30 +2121,49 @@ impl SimpleComponent for Window {
                     let me = self
                         .session
                         .as_ref()
-                        .map(|s| s.account.email_address.clone())
+                        .map(|session| session.account.email_address.clone())
                         .unwrap_or_default();
 
-                    // Plain-text bodies load after the headers (skipping huge messages).
+                    // Bodies arrive cache-first, then from Gmail where the cache is missing
+                    // or the cached HTML references non-persisted inline images.
                     let wanted: Vec<String> = conversation
                         .messages
                         .iter()
                         .rev()
                         .take(40)
-                        .filter(|m| m.size_estimate <= MAX_PREVIEW_BYTES)
-                        .map(|m| m.id.clone())
+                        .filter(|message| message.size_estimate <= MAX_PREVIEW_BYTES)
+                        .map(|message| message.id.clone())
                         .collect();
                     if let Some(session) = self.session.clone() {
                         let (thread, input) =
                             (conversation.id.as_str().to_owned(), Self::input(&sender));
                         relm4::spawn(async move {
-                            let bodies = session.client.get_bodies(wanted).await;
-                            input.emit(WindowInput::BodiesLoaded { thread, bodies });
+                            sync::load_bodies(
+                                &session.db,
+                                &session.client,
+                                wanted,
+                                |bodies| {
+                                    input.emit(WindowInput::BodiesLoaded {
+                                        thread: thread.clone(),
+                                        bodies,
+                                    });
+                                    std::future::ready(())
+                                },
+                            )
+                            .await;
                         });
                     }
                     let people: Vec<Address> = conversation
                         .messages
                         .iter()
-                        .flat_map(|m| m.from.iter().chain(&m.to).chain(&m.cc).cloned())
+                        .flat_map(|message| {
+                            message
+                                .from
+                                .iter()
+                                .chain(&message.to)
+                                .chain(&message.cc)
+                                .cloned()
+                        })
                         .collect();
                     self.learn(&people);
 
@@ -2147,7 +2288,7 @@ impl SimpleComponent for Window {
             WindowInput::SendFinished { job_id, result } => match result {
                 SendResult::Sent => self.send_succeeded(job_id, &sender),
                 SendResult::NotSent(error) if error.is_signed_out() => {
-                    self.clear_session(SignInState::Failed(error.user_message()));
+                    self.clear_session(SignInState::Failed(error.user_message()), true);
                 }
                 SendResult::NotSent(error) => {
                     self.send_failed(job_id, &error.user_message(), &sender)
@@ -2216,12 +2357,63 @@ impl SimpleComponent for Window {
 
             // ---- change detection ----
             WindowInput::Poll => {
-                let (Some(session), Some(history_id)) =
-                    (self.session.clone(), self.history_id.clone())
-                else {
+                let Some(session) = self.session.clone() else {
                     return;
                 };
                 let input = Self::input(&sender);
+                if self.page_index == 0 && !self.is_snoozed_view() {
+                    let category = self.is_inbox_view().then_some(self.category);
+                    let query = ThreadQuery::for_view(&self.mailbox, category, self.query.as_deref());
+                    if sync::is_cacheable(&query) {
+                        let generation = self.generation;
+                        let key = self.view_key();
+                        let me = session.account.email_address.clone();
+                        let keep_n = self.config.sync.clamped_max_cached_messages();
+                        relm4::spawn(async move {
+                            let Some(view_history_id) =
+                                sync::stored_view_history_id(&session.db, &key).await
+                            else {
+                                // Existing cache databases may predate per-view cursors. A
+                                // full snapshot establishes a safe baseline for this view.
+                                input.emit(WindowInput::ViewNeedsResync { generation });
+                                return;
+                            };
+                            match sync::apply_incremental_sync(
+                                &session.db,
+                                &session.client,
+                                &key,
+                                &query,
+                                &me,
+                                keep_n,
+                                &view_history_id,
+                            )
+                            .await
+                            {
+                                Ok(IncrementalOutcome::NeedsFullResync) => {
+                                    input.emit(WindowInput::ViewNeedsResync { generation });
+                                }
+                                Ok(outcome) => input.emit(WindowInput::IncrementalSynced {
+                                    generation,
+                                    outcome,
+                                }),
+                                Err(error) if error.is_signed_out() => {
+                                    input.emit(WindowInput::SessionExpired(error.user_message()))
+                                }
+                                Err(error) => tracing::debug!(
+                                    error = %error.user_message(),
+                                    "incremental history sync failed"
+                                ),
+                            }
+                        });
+                        return;
+                    }
+                }
+
+                // Search, Snoozed and later pages retain the inexpensive account-wide
+                // change detector because those views are not part of the local cache.
+                let Some(history_id) = self.history_id.clone() else {
+                    return;
+                };
                 relm4::spawn(async move {
                     match session.client.history_changed(&history_id).await {
                         Ok(check) => input.emit(WindowInput::HistoryChecked {
@@ -2231,13 +2423,51 @@ impl SimpleComponent for Window {
                         Err(error) if error.is_signed_out() => {
                             input.emit(WindowInput::SessionExpired(error.user_message()))
                         }
-                        // Polling is best effort; try again at the next tick.
                         Err(error) => {
                             tracing::debug!(error = %error.user_message(), "history poll failed")
                         }
                     }
                 });
             }
+            WindowInput::ViewNeedsResync { generation } => {
+                if generation == self.generation && self.page_index == 0 {
+                    self.load_page(&sender, true);
+                }
+            }
+            WindowInput::IncrementalSynced {
+                generation,
+                outcome,
+            } => match outcome {
+                IncrementalOutcome::Unchanged { new_history_id } => {
+                    if let Some(id) = new_history_id {
+                        self.history_id = Some(id);
+                    }
+                }
+                IncrementalOutcome::Updated {
+                    mut page,
+                    new_history_id,
+                } => {
+                    if let Some(id) = new_history_id {
+                        self.history_id = Some(id);
+                    }
+                    self.load_labels(&sender);
+                    self.check_notifications(&sender);
+                    // A poll must not yank the list away from a different view or an
+                    // open conversation. The cache itself has already been updated.
+                    if generation == self.generation && self.open_thread.is_none() {
+                        self.learn(&std::mem::take(&mut page.seen));
+                        page.start = 0;
+                        self.next_token = page.next_page_token.clone();
+                        self.inbox.emit(InboxInput::ShowPage(page));
+                    }
+                }
+                IncrementalOutcome::NeedsFullResync => {
+                    // The task normally handles this by obtaining and persisting a fresh
+                    // profile cursor. Retain a safe visible fallback if the outcome is
+                    // ever sent here by a future caller.
+                    self.load_page(&sender, true);
+                }
+            },
             WindowInput::HistoryChecked {
                 changed,
                 history_id,
@@ -2282,6 +2512,11 @@ impl SimpleComponent for Window {
                     self.persist();
                     self.inbox
                         .emit(InboxInput::SetCategories(self.config.inbox.tabs()));
+                }
+                SettingsOutput::CacheSize(count) => {
+                    self.config.sync.max_cached_messages = count.clamp(5, 500);
+                    self.persist();
+                    self.reload(&sender);
                 }
                 SettingsOutput::Notifications(settings) => {
                     self.config.notifications = settings;
@@ -2384,7 +2619,7 @@ impl SimpleComponent for Window {
             } => {
                 self.waking = false;
                 if signed_out {
-                    self.clear_session(SignInState::Failed(failure.unwrap_or_default()));
+                    self.clear_session(SignInState::Failed(failure.unwrap_or_default()), true);
                     return;
                 }
                 if let Some(message) = &failure {

@@ -6,7 +6,7 @@ pkgdesc='A native GTK4 / libadwaita client for Gmail'
 arch=('x86_64')
 license=('custom')
 depends=('gtk4' 'libadwaita' 'dbus' 'gnome-keyring')
-makedepends=('cargo' 'pkgconf')
+makedepends=('cargo' 'pkgconf' 'perl' 'make' 'gcc')
 source=("$pkgname-$pkgver.tar.xz")
 sha256sums=('SKIP')
 

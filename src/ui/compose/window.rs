@@ -101,6 +101,7 @@ pub enum CloseChoice {
 pub enum ComposeInput {
     /// Any field changed.
     Edited,
+    MarkdownToggled(bool),
     AutosaveTick(u64),
     FromChanged(u32),
     AddAttachments,
@@ -148,6 +149,7 @@ pub struct ComposeWindow {
     keep_when_pristine: bool,
     reply: Option<ReplyContext>,
     lossy_html: bool,
+    markdown: bool,
     attachments: Vec<Attachment>,
     next_attachment_id: u64,
     phase: Phase,
@@ -245,6 +247,18 @@ impl SimpleComponent for ComposeWindow {
             attach.connect_clicked(move |_| input.emit(ComposeInput::AddAttachments));
         }
         header.pack_end(&attach);
+
+        let markdown_toggle = gtk::ToggleButton::with_label("Markdown");
+        markdown_toggle.set_tooltip_text(Some("Write this message using Markdown formatting"));
+        markdown_toggle.set_active(draft.markdown);
+        markdown_toggle.add_css_class("flat");
+        {
+            let input = sender.input_sender().clone();
+            markdown_toggle.connect_toggled(move |toggle| {
+                input.emit(ComposeInput::MarkdownToggled(toggle.is_active()));
+            });
+        }
+        header.pack_end(&markdown_toggle);
 
         // ---- address rows -----------------------------------------------------------------
         let on_edit = {
@@ -429,6 +443,7 @@ impl SimpleComponent for ComposeWindow {
             keep_when_pristine: seed.keep_when_pristine,
             reply: draft.reply.clone(),
             lossy_html: draft.lossy_html,
+            markdown: draft.markdown,
             attachments,
             next_attachment_id,
             identities,
@@ -464,6 +479,15 @@ impl SimpleComponent for ComposeWindow {
 
     fn update(&mut self, message: Self::Input, sender: ComponentSender<Self>) {
         match message {
+            ComposeInput::MarkdownToggled(enabled) => {
+                if self.phase == Phase::Editing && self.markdown != enabled {
+                    self.markdown = enabled;
+                    // The toggle affects the MIME representation, so it is part of the
+                    // autosaved draft even when the text itself did not change.
+                    sender.input(ComposeInput::Edited);
+                }
+            }
+
             ComposeInput::Edited => {
                 if self.phase != Phase::Editing {
                     return;
@@ -816,6 +840,7 @@ impl ComposeWindow {
             body: self.body_text(),
             attachments: self.attachments.clone(),
             reply: self.reply.clone(),
+            markdown: self.markdown,
             lossy_html: self.lossy_html,
         };
         (draft, invalid)

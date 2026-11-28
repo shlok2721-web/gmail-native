@@ -1,7 +1,8 @@
-//! A received message's body, reduced to what M4 needs: plain text (for display and for
-//! quoting in replies) and a list of attachments. HTML rendering arrives in M6.
+//! A received message's body, containing plain text for quoting, sanitized HTML for the
+//! native renderer, bounded inline CID images, and attachment metadata.
 
 use std::fmt;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachmentInfo {
@@ -11,9 +12,33 @@ pub struct AttachmentInfo {
     pub size: usize,
 }
 
+/// A bounded, decoded MIME image referenced by a message's `cid:` URL.
+///
+/// The bytes are shared so rebuilding a conversation card does not clone image data.
+#[derive(Clone, PartialEq, Eq)]
+pub struct InlineImage {
+    pub cid: String,
+    pub mime: String,
+    pub data: Arc<Vec<u8>>,
+}
+
+impl fmt::Debug for InlineImage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InlineImage")
+            .field("cid", &self.cid)
+            .field("mime", &self.mime)
+            .field("bytes", &self.data.len())
+            .finish()
+    }
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct MessageBody {
     pub text: String,
+    /// Sanitized source HTML, present only when the original message had a real HTML part.
+    pub html: Option<String>,
+    /// Images referenced by `cid:` from the HTML body; never remote images.
+    pub inline_images: Vec<InlineImage>,
     pub attachments: Vec<AttachmentInfo>,
     /// The text was cut at [`MAX_BODY_CHARS`].
     pub truncated: bool,
@@ -23,6 +48,8 @@ impl fmt::Debug for MessageBody {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MessageBody")
             .field("chars", &self.text.chars().count())
+            .field("has_html", &self.html.is_some())
+            .field("inline_images", &self.inline_images.len())
             .field("attachments", &self.attachments.len())
             .finish()
     }
@@ -31,6 +58,8 @@ impl fmt::Debug for MessageBody {
 /// Bodies are shown in a label and quoted into replies; a multi-megabyte text part would
 /// stall both, so anything beyond this is cut (the message stays complete in Gmail).
 pub const MAX_BODY_CHARS: usize = 200_000;
+/// Limit for HTML fragments before sanitization and native widget construction.
+pub const MAX_HTML_BYTES: usize = 1_500_000;
 
 /// Cuts `text` at a character boundary. Returns whether anything was removed.
 pub fn clamp_text(text: &mut String) -> bool {

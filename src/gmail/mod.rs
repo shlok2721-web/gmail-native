@@ -12,6 +12,7 @@ pub mod bodies;
 pub mod client;
 pub mod credential_store;
 pub mod drafts;
+pub mod history;
 pub mod labels;
 pub mod mime;
 pub mod models;

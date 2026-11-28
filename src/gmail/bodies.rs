@@ -4,16 +4,17 @@
 //! M4 only needs plain text: for the conversation view and for quoting in replies.
 //! A message without a `text/plain` part is converted from HTML with `html2text`.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use mail_parser::{Message, MessageParser, PartKind};
+use mail_parser::{HeaderName, Message, MessageParser, PartKind};
 use serde::Deserialize;
 
 use super::client::{gather_bounded, require_valid_id, BoxFuture, GmailClient};
 use crate::errors::{AppError, Result};
-use crate::models::body::{clamp_text, AttachmentInfo, MessageBody};
+use crate::models::body::{clamp_text, AttachmentInfo, InlineImage, MessageBody, MAX_HTML_BYTES};
 use crate::models::draft::{sanitize_filename, Attachment, Draft, ReplyContext};
 use crate::models::message::{parse_message_ids, Address};
 
@@ -21,6 +22,8 @@ const BODY_CONCURRENCY: usize = 4;
 /// Messages larger than this are not downloaded just to be previewed in a conversation.
 pub const MAX_PREVIEW_BYTES: u64 = 8_000_000;
 const TEXT_WIDTH: usize = 78;
+const MAX_INLINE_IMAGE_BYTES: usize = 2_000_000;
+const MAX_INLINE_TOTAL_BYTES: usize = 8_000_000;
 
 #[derive(Deserialize)]
 struct RawResource {
@@ -193,22 +196,157 @@ pub(super) fn attachment_name(part: &mail_parser::MessagePart<'_>) -> String {
         .unwrap_or_else(|| "attachment".to_owned())
 }
 
-/// Plain-text body and attachment list of a raw message.
+/// Extracts an actual `text/html` body. `Message::body_html` is intentionally avoided:
+/// mail-parser may synthesise markup from a plain-text part, which would make an ordinary
+/// text message appear to contain rich HTML.
+fn extract_html(message: &Message<'_>) -> Option<String> {
+    let part = message
+        .html_body()
+        .find(|part| matches!(part.kind(), PartKind::Html))?;
+    let raw = part.text()?;
+    if raw.len() > MAX_HTML_BYTES {
+        tracing::debug!(bytes = raw.len(), "HTML body exceeds the rendering limit");
+        return None;
+    }
+    Some(crate::mail::html::sanitize::sanitize(&raw))
+}
+
+fn normalise_cid(cid: &str) -> Option<String> {
+    let cid = cid
+        .trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>');
+    (!cid.is_empty()).then(|| cid.to_ascii_lowercase())
+}
+
+fn collect_cid_references(nodes: &[crate::mail::html::parse::Node], found: &mut HashSet<String>) {
+    use crate::mail::html::parse::Node;
+
+    for node in nodes {
+        let Node::Element { tag, attrs, children } = node else {
+            continue;
+        };
+        if tag.eq_ignore_ascii_case("img") {
+            if let Some(src) = attrs
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("src"))
+                .map(|(_, value)| value.as_str())
+            {
+                if src
+                    .get(..4)
+                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case("cid:"))
+                {
+                    if let Some(cid) = normalise_cid(&src[4..]) {
+                        found.insert(cid);
+                    }
+                }
+            }
+        }
+        collect_cid_references(children, found);
+    }
+}
+
+/// Collects only actual `<img src="cid:…">` values. Text mentioning `cid:` is not an
+/// inline-image reference and must not hide an ordinary attachment from the user.
+fn cid_references(html: &str) -> HashSet<String> {
+    let nodes = crate::mail::html::parse::parse(html);
+    let mut found = HashSet::new();
+    collect_cid_references(&nodes, &mut found);
+    found
+}
+
+/// Whether sanitized HTML contains an actual inline-image reference. Used by the cache
+/// loader to decide whether it must refetch MIME parts (CID bytes are not cached).
+pub(crate) fn has_cid_image(html: &str) -> bool {
+    !cid_references(html).is_empty()
+}
+
+fn cid_is_referenced(references: &HashSet<String>, cid: &str) -> bool {
+    normalise_cid(cid).is_some_and(|cid| references.contains(&cid))
+}
+
+fn attachment_infos(message: &Message<'_>, references: &HashSet<String>) -> Vec<AttachmentInfo> {
+    message
+        .attachments()
+        .enumerate()
+        .filter_map(|(index, part)| {
+            if part
+                .content_id()
+                .is_some_and(|cid| cid_is_referenced(references, cid))
+            {
+                return None;
+            }
+            Some(AttachmentInfo {
+                index,
+                filename: attachment_name(&part),
+                size: part.decoded_len(),
+            })
+        })
+        .collect()
+}
+
+fn extract_inline_images(
+    message: &Message<'_>,
+    references: &HashSet<String>,
+) -> Vec<InlineImage> {
+    let mut total_bytes = 0usize;
+    let mut images = Vec::new();
+    for part in message.parts() {
+        if !matches!(part.kind(), PartKind::Binary | PartKind::InlineBinary) {
+            continue;
+        }
+        let Some(cid) = part.content_id().map(str::trim) else {
+            continue;
+        };
+        let cid = cid.trim_start_matches('<').trim_end_matches('>');
+        if cid.is_empty() || !cid_is_referenced(references, cid) {
+            continue;
+        }
+        let Some(content_type) = part.content_type() else {
+            continue;
+        };
+        let mime = match content_type.subtype() {
+            Some(subtype) => format!("{}/{}", content_type.ctype(), subtype),
+            None => content_type.ctype().to_owned(),
+        }
+        .to_ascii_lowercase();
+        if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp") {
+            continue;
+        }
+        let size = part.decoded_len();
+        if size == 0
+            || size > MAX_INLINE_IMAGE_BYTES
+            || total_bytes.saturating_add(size) > MAX_INLINE_TOTAL_BYTES
+        {
+            continue;
+        }
+        let data = part.decoded().into_owned();
+        if data.len() != size || data.is_empty() {
+            continue;
+        }
+        total_bytes += data.len();
+        images.push(InlineImage {
+            cid: cid.to_owned(),
+            mime,
+            data: Arc::new(data),
+        });
+    }
+    images
+}
+
+/// Plain-text fallback, sanitized HTML and bounded inline images from a raw message.
 pub fn parse_message(raw: &[u8]) -> Option<MessageBody> {
     let message = MessageParser::new().parse(raw)?;
     let (mut text, _) = extract_text(&message);
     let truncated = clamp_text(&mut text);
-    let attachments = message
-        .attachments()
-        .enumerate()
-        .map(|(index, part)| AttachmentInfo {
-            index,
-            filename: attachment_name(&part),
-            size: part.decoded_len(),
-        })
-        .collect();
+    let html = extract_html(&message);
+    let references = html.as_deref().map(cid_references).unwrap_or_default();
+    let inline_images = extract_inline_images(&message, &references);
+    let attachments = attachment_infos(&message, &references);
     Some(MessageBody {
         text,
+        html,
+        inline_images,
         attachments,
         truncated,
     })
@@ -218,8 +356,25 @@ pub fn parse_message(raw: &[u8]) -> Option<MessageBody> {
 /// `thread_id` comes from the draft resource (it is not part of the RFC 822 text).
 pub fn parse_draft(raw: &[u8], thread_id: Option<&str>) -> Option<Draft> {
     let message = MessageParser::new().parse(raw)?;
-    let (body, saw_html) = extract_text(&message);
-    let lossy_html = saw_html || (has_html_part(&message) && body.is_empty());
+    let markdown = message
+        .headers()
+        .value(HeaderName::Other("X-Gmail-Native-Markdown".into()))
+        .and_then(|value| value.as_text())
+        .is_some_and(|value| value.trim() == "1");
+    let (body, saw_html) = if markdown {
+        // Our generated multipart/alternative deliberately contains both a plain-text
+        // Markdown part and a rendered HTML part. Reopening it must preserve the source.
+        let plain = message
+            .text_body()
+            .find(|part| matches!(part.kind(), PartKind::Text))
+            .and_then(|part| part.text())
+            .map(|text| normalise(&text))
+            .unwrap_or_default();
+        (plain, false)
+    } else {
+        extract_text(&message)
+    };
+    let lossy_html = !markdown && (saw_html || (has_html_part(&message) && body.is_empty()));
 
     let attachments: Vec<Attachment> = message
         .attachments()
@@ -275,6 +430,7 @@ pub fn parse_draft(raw: &[u8], thread_id: Option<&str>) -> Option<Draft> {
         body,
         attachments,
         reply,
+        markdown,
         lossy_html,
     })
 }
@@ -360,6 +516,17 @@ JVBERi0xLjQK\r\n\
         let draft = parse_draft(ALTERNATIVE_WITH_ATTACHMENT, None).unwrap();
         assert!(!draft.lossy_html, "the plain part is what gets edited");
         assert_eq!(draft.attachments[0].mime_type, "application/pdf");
+    }
+
+    #[test]
+    fn cid_references_only_include_actual_image_sources() {
+        let references = cid_references(
+            r#"<p>Text may mention cid:logo-2</p><img src="cid:logo"><img src='CID:Other'>"#,
+        );
+        assert!(cid_is_referenced(&references, "logo"));
+        assert!(cid_is_referenced(&references, "<other>"));
+        assert!(!cid_is_referenced(&references, "logo-2"));
+        assert!(!cid_is_referenced(&references, "missing"));
     }
 
     #[test]

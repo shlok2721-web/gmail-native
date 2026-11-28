@@ -12,7 +12,7 @@ relm4 = { version = "0.9", features = ["libadwaita", "gnome_45"] }
 
 # Async + HTTP (Gmail REST API only, TLS via rustls, HTTPS enforced in code)
 tokio = { version = "1", features = ["rt", "net", "io-util", "time", "sync"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 serde_json = "1"
 url = "2"
 bytes = "1"
@@ -45,9 +45,38 @@ mail-parser = { version = "1.0.2", features = ["full_encoding"] }
 html2text = "0.17.4"
 mime_guess = "2.0.5"
 
-# Later milestones (not added yet):
-#   M3: rusqlite (SQLite + FTS5)
-#   M6: ammonia, html5ever (HTML email renderer)
+# M6: local cache (SQLCipher-encrypted SQLite + FTS5).
+#   `bundled-sqlcipher-vendored-openssl` compiles SQLite *as* SQLCipher and vendors the
+#   OpenSSL it needs for the cipher, so no system `sqlcipher`/`openssl` package is
+#   required at build or run time (the system library list only has plain `sqlite`,
+#   which cannot do this). FTS5 uses SQLite's built-in `porter` and `unicode61`
+#   tokenizers, so no loadable tokenizer extension or SQLite `functions` feature is needed.
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+# M6: Markdown -> HTML in compose. Pure Rust, no FFI/unsafe, so it needs no exception to
+# `unsafe_code = "forbid"` below. Replaces the system `md4c` from the original library
+# list for exactly this reason; see M6-NOTES.md "Decisions" for the trade-off.
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+
+# M6: HTML email rendering pipeline (parse + sanitize + cascade only; GTK/Pango still
+# does all layout and drawing, per the design brief). No maintained safe Rust bindings
+# exist for NetSurf's libhubbub/libdom/libcss/libwapcaplet, and hand-written FFI to them
+# would need `unsafe`, which this crate forbids — so this uses the pure-Rust, `unsafe`-free
+# equivalents from the same lineage (Servo/html5ever) instead. See M6-NOTES.md.
+#   ammonia: the security boundary — strips <script>/<style>/forms/event handlers and
+#     unsafe URL schemes through an explicit tag/attribute/style-property allow-list
+#     (`src/mail/html/sanitize.rs`, the documented HTML subset).
+#   html5ever + markup5ever_rcdom: parse the *sanitized* HTML into a DOM tree.
+#   Inline CSS is interpreted by a small property/value allow-list in `style.rs`; there is
+#     no selector engine (no embedded <style> blocks) in this first pass.
+# Versions are a matched set: ammonia 4.2 depends on html5ever ^0.40 and
+# markup5ever_rcdom 0.40 on the same, so Cargo resolves ONE html5ever. (rcdom is published
+# as `X.Y.Z+unofficial`; the older `0.5.x-unofficial` releases are semver *pre-releases*
+# that `"0.5"` does not match, which is why the previous pin could not resolve.)
+ammonia = "4.2"
+cssparser = "0.34"
+html5ever = "0.40"
+markup5ever_rcdom = "0.40"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "time"] }

@@ -104,8 +104,27 @@ pub fn build(
     body.set_selectable(true);
     body.add_css_class("gm-message-snippet");
 
+    let html_body = message
+        .body
+        .as_ref()
+        .and_then(|body| body.html.as_deref().map(|html| (body, html)))
+        .and_then(|(body, html)| {
+            crate::mail::html::layout::render(html, &message.id, &body.inline_images)
+        })
+        .map(|widget| {
+            let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            container.set_margin_start(54);
+            container.add_css_class("gm-html-body");
+            container.append(&widget);
+            container
+        });
+
     card.append(&header);
-    card.append(&body);
+    if let Some(html_body) = html_body {
+        card.append(&html_body);
+    } else {
+        card.append(&body);
+    }
 
     if truncated {
         let note = gtk::Label::new(Some("This message is long; the rest is not shown here."));

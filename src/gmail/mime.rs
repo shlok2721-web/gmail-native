@@ -56,7 +56,20 @@ fn to_mb_list(list: &[Address]) -> MbAddress<'static> {
     MbAddress::new_list(list.iter().map(to_mb).collect())
 }
 
-/// Serialises `draft` (validated, plain text) with the given `Message-ID`.
+/// Converts Markdown to a conservative HTML alternative. Raw HTML in Markdown is
+/// accepted by pulldown-cmark, so the result always passes through the same allow-list
+/// sanitizer as received mail before it reaches the MIME builder.
+fn markdown_to_html(source: &str) -> String {
+    let options = pulldown_cmark::Options::ENABLE_TABLES
+        | pulldown_cmark::Options::ENABLE_STRIKETHROUGH
+        | pulldown_cmark::Options::ENABLE_TASKLISTS;
+    let parser = pulldown_cmark::Parser::new_ext(source, options);
+    let mut rendered = String::with_capacity(source.len().saturating_add(128));
+    pulldown_cmark::html::push_html(&mut rendered, parser);
+    crate::mail::html::sanitize::sanitize(&format!("<div>{rendered}</div>"))
+}
+
+/// Serialises `draft` with the given `Message-ID`.
 pub fn build_message(draft: &Draft, message_id: &str) -> Result<Vec<u8>, DraftError> {
     build_message_with_limit(draft, message_id, MAX_ENCODED_BYTES)
 }
@@ -108,7 +121,18 @@ pub fn build_message_with_limit(
         }
     }
 
-    builder = builder.text_body(draft.body.clone());
+    if draft.markdown {
+        let html = markdown_to_html(&draft.body);
+        builder = builder
+            .text_body(draft.body.clone())
+            .html_body(html)
+            .header(
+                "X-Gmail-Native-Markdown",
+                mail_builder::headers::text::Text::new("1"),
+            );
+    } else {
+        builder = builder.text_body(draft.body.clone());
+    }
     for attachment in &draft.attachments {
         let content_type = if attachment.mime_type.contains('/')
             && !attachment.mime_type.contains(char::is_whitespace)
@@ -173,6 +197,7 @@ mod tests {
                     "p2@mail.example.org".to_owned(),
                 ],
             }),
+            markdown: false,
             lossy_html: false,
         }
     }
@@ -276,6 +301,26 @@ mod tests {
         let back = parse_draft(&raw, None).unwrap();
         assert_eq!(back.to.len(), 1);
         assert_eq!(back.to[0].email, "eve@example.com");
+    }
+
+    #[test]
+    fn markdown_is_sent_as_a_sanitized_alternative_and_round_trips() {
+        let draft = Draft {
+            to: vec![addr("reader@example.org")],
+            subject: "Markdown example".into(),
+            body: "# Heading\n\n**Bold** and [safe](https://example.org).".into(),
+            markdown: true,
+            ..Draft::default()
+        };
+        let raw = build_message(&draft, "markdown@example.com").unwrap();
+        let wire = String::from_utf8_lossy(&raw);
+        assert!(wire.contains("X-Gmail-Native-Markdown: 1"));
+        assert!(wire.contains("multipart/alternative"));
+
+        let back = parse_draft(&raw, None).expect("generated MIME parses");
+        assert!(back.markdown);
+        assert!(!back.lossy_html);
+        assert_eq!(back.body.trim(), draft.body.trim());
     }
 
     #[test]
