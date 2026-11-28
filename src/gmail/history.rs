@@ -22,6 +22,13 @@ use crate::errors::{AppError, Result};
 /// than to keep paging through.
 const MAX_HISTORY_PAGES: u32 = 10;
 
+// Keep the pagination bound within a safe range at compile time. A runtime test of
+// compile-time constants is redundant and triggers Clippy's `assertions_on_constants`.
+const _: () = {
+    assert!(MAX_HISTORY_PAGES >= 1);
+    assert!(MAX_HISTORY_PAGES <= 50);
+};
+
 #[derive(Debug, Clone, Default)]
 pub struct HistorySync {
     /// Thread ids touched by any change kind, in no particular order, de-duplicated.
@@ -105,13 +112,3 @@ impl GmailClient {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn max_pages_is_a_small_sane_bound() {
-        assert!(MAX_HISTORY_PAGES >= 1);
-        assert!(MAX_HISTORY_PAGES <= 50);
-    }
-}

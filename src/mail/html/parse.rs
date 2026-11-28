@@ -62,7 +62,9 @@ fn project(handle: &Handle, depth: usize, count: &mut usize) -> Option<Node> {
 
 fn flatten_wrappers(node: Node, out: &mut Vec<Node>) {
     match node {
-        Node::Element { tag, children, .. } if matches!(tag.as_str(), "html" | "head" | "body") => {
+        Node::Element { tag, children, .. }
+            if matches!(tag.as_str(), "html" | "head" | "body") =>
+        {
             for child in children {
                 flatten_wrappers(child, out);
             }
@@ -105,7 +107,7 @@ mod tests {
 
     #[test]
     fn enforces_a_node_budget() {
-        let html = "<span>x</span>".repeat(MAX_NODES + 10).to_string();
+        let html = format!("{}", "<span>x</span>".repeat(MAX_NODES + 10));
         let nodes = parse(&html);
         assert!(nodes.len() < MAX_NODES + 10);
     }

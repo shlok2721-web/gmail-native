@@ -11,48 +11,10 @@ use ammonia::{Builder, UrlRelative};
 use crate::models::body::MAX_HTML_BYTES;
 
 const ALLOWED_TAGS: &[&str] = &[
-    "p",
-    "br",
-    "div",
-    "span",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "ul",
-    "ol",
-    "li",
-    "blockquote",
-    "pre",
-    "code",
-    "tt",
-    "a",
-    "img",
-    "b",
-    "strong",
-    "i",
-    "em",
-    "u",
-    "s",
-    "strike",
-    "del",
-    "small",
-    "big",
-    "sub",
-    "sup",
-    "center",
-    "font",
-    "hr",
-    "table",
-    "thead",
-    "tbody",
-    "tfoot",
-    "tr",
-    "td",
-    "th",
-    "caption",
+    "p", "br", "div", "span", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li",
+    "blockquote", "pre", "code", "tt", "a", "img", "b", "strong", "i", "em", "u", "s",
+    "strike", "del", "small", "big", "sub", "sup", "center", "font", "hr", "table",
+    "thead", "tbody", "tfoot", "tr", "td", "th", "caption",
 ];
 
 /// Returns HTML with a deliberately small, email-oriented subset of markup.
@@ -66,9 +28,7 @@ pub fn sanitize(raw: &str) -> String {
     attributes.insert("a", ["href", "title"].into_iter().collect());
     attributes.insert(
         "img",
-        ["src", "alt", "width", "height", "title"]
-            .into_iter()
-            .collect(),
+        ["src", "alt", "width", "height", "title"].into_iter().collect(),
     );
     attributes.insert(
         "td",
@@ -82,7 +42,10 @@ pub fn sanitize(raw: &str) -> String {
             .into_iter()
             .collect(),
     );
-    attributes.insert("table", ["bgcolor", "align", "width"].into_iter().collect());
+    attributes.insert(
+        "table",
+        ["bgcolor", "align", "width"].into_iter().collect(),
+    );
     attributes.insert("tr", ["bgcolor", "align", "width"].into_iter().collect());
     attributes.insert("font", ["color", "size"].into_iter().collect());
     for tag in ["p", "div", "h1", "h2", "h3", "h4", "h5", "h6"] {
@@ -156,9 +119,56 @@ mod tests {
     }
 
     #[test]
+    fn removes_active_document_content_and_embedded_contexts() {
+        let safe = sanitize(
+            r#"<head><title>private title</title><style>body{color:red}</style></head>
+               <body><iframe src="https://example.org">frame secret</iframe>
+               <object data="https://example.org">object secret</object>
+               <p>Visible text</p></body>"#,
+        );
+        assert!(!safe.contains("private title"));
+        assert!(!safe.contains("body{color:red}"));
+        assert!(!safe.contains("frame secret"));
+        assert!(!safe.contains("object secret"));
+        assert!(safe.contains("Visible text"));
+    }
+
+    #[test]
+    fn strips_unapproved_attributes_and_url_schemes() {
+        let safe = sanitize(
+            r#"<p onclick="run()" background="https://example.org/x">text</p>
+               <a href="javascript:run()">script</a>
+               <a href="data:text/html,hello">data</a>
+               <a href="//relative.example/path">relative</a>
+               <a href="https://example.org/path">https</a>
+               <img src="data:image/png;base64,AAAA" srcset="https://example.org/a 2x">"#,
+        );
+        assert!(!safe.contains("onclick"));
+        assert!(!safe.contains("background="));
+        assert!(!safe.contains("javascript:"));
+        assert!(!safe.contains("data:text/html"));
+        assert!(!safe.contains("//relative.example/path"));
+        assert!(!safe.contains("srcset"));
+        assert!(safe.contains("https://example.org/path"));
+    }
+
+    #[test]
+    fn retains_only_the_explicit_inline_style_properties() {
+        let safe = sanitize(
+            r#"<p style="color: red; font-weight: bold; background-image: url(https://example.org/a); position: fixed; z-index: 999">text</p>"#,
+        );
+        assert!(safe.contains("color"));
+        assert!(safe.contains("font-weight"));
+        assert!(!safe.contains("background-image"));
+        assert!(!safe.contains("position"));
+        assert!(!safe.contains("z-index"));
+    }
+
+    #[test]
     fn is_idempotent_for_its_own_output() {
-        let once =
-            sanitize("<p><strong>hello</strong> <a href=\"https://example.org\">world</a></p>");
+        let once = sanitize(
+            "<p><strong>hello</strong> <a href=\"https://example.org\">world</a></p>",
+        );
         assert_eq!(sanitize(&once), once);
     }
 

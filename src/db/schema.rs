@@ -116,7 +116,10 @@ pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
 
     // Keep the version constant and migration list in lockstep. Refuse to open a
     // database created by a newer app rather than silently treating it as current.
-    if MIGRATIONS.len() != CURRENT_VERSION as usize || !(0..=CURRENT_VERSION).contains(&version) {
+    if MIGRATIONS.len() != CURRENT_VERSION as usize
+        || version < 0
+        || version > CURRENT_VERSION
+    {
         return Err(rusqlite::Error::InvalidQuery);
     }
 
