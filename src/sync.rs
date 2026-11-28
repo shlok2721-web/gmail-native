@@ -26,16 +26,16 @@
 //! search results are not cached views, so their thread rows do not exist and caching
 //! their messages would violate a foreign key; that error is simply swallowed.)
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 
 use crate::db::cache::{self, CachedBody};
 use crate::db::CacheDb;
 use crate::errors::Result;
 use crate::gmail::client::GmailClient;
-use crate::gmail::threads::ThreadQuery;
+use crate::gmail::threads::{ThreadQuery, PAGE_SIZE};
 use crate::models::body::{AttachmentInfo, MessageBody, MAX_BODY_CHARS};
-use crate::models::message::Conversation;
+use crate::models::message::{Address, Conversation};
 use crate::models::thread::{ThreadId, ThreadPage, ThreadSummary};
 
 /// Requests in flight together before a batch is considered done and handed back. Kept
@@ -95,12 +95,19 @@ fn assemble(
         .collect()
 }
 
-fn page_of(threads: Vec<ThreadSummary>, seen: Vec<crate::models::message::Address>) -> ThreadPage {
+/// A page of `threads`. `next_page_token` is where infinite scrolling continues; `estimate`
+/// is Gmail's rough size of the whole result set.
+fn page_of(
+    threads: Vec<ThreadSummary>,
+    seen: Vec<Address>,
+    next_page_token: Option<String>,
+    estimate: Option<u32>,
+) -> ThreadPage {
     ThreadPage {
-        total_estimate: threads.len() as u32,
+        total_estimate: estimate.unwrap_or(0).max(threads.len() as u32),
         threads,
         start: 0,
-        next_page_token: None,
+        next_page_token,
         seen,
     }
 }
@@ -154,12 +161,9 @@ where
     let mut query = query.clone();
     query.max_results = keep_n;
     query.page_token = None;
-    let ids: Vec<String> = client
-        .list_thread_ids(&query)
-        .await?
-        .into_iter()
-        .take(keep_n as usize)
-        .collect();
+    let id_page = client.list_thread_id_page(&query).await?;
+    let (next_token, estimate) = (id_page.next_page_token.clone(), id_page.estimate);
+    let ids: Vec<String> = id_page.ids.into_iter().take(keep_n as usize).collect();
 
     // An empty mailbox is a real answer: clear the cached rows and tell the caller,
     // otherwise stale cached rows would stay on screen forever.
@@ -190,14 +194,20 @@ where
         for summary in summaries {
             fresh.insert(summary.id.as_str().to_owned(), summary);
         }
-        on_page(page_of(assemble(&ids, &fresh, &cached_by_id), seen)).await;
+        on_page(page_of(
+            assemble(&ids, &fresh, &cached_by_id),
+            seen,
+            next_token.clone(),
+            estimate,
+        ))
+        .await;
     }
 
     // Final state: only what Gmail confirmed. A thread that was deleted between the list
     // and the get (or that was only ever in the old cache) disappears here, from the
     // cache and — if it was still being shown — from the screen.
     let confirmed = assemble(&ids, &fresh, &HashMap::new());
-    let page = page_of(confirmed, Vec::new());
+    let page = page_of(confirmed, Vec::new(), next_token, estimate);
     {
         let (key, for_db) = (view_key.to_owned(), page.clone());
         let stored = best_effort(
@@ -215,6 +225,116 @@ where
         on_page(page).await;
     }
     Ok(())
+}
+
+/// Loads the first page of a view that is not kept in the cache (a search), streaming it
+/// in batches of [`BATCH_SIZE`] exactly like [`load_view`] does, so results appear as soon as
+/// the first three conversations arrive instead of after all fifty. Searching is always done
+/// by Gmail across *all* mail, never over what happens to be loaded in the list.
+pub async fn load_stream<F, Fut>(
+    client: &GmailClient,
+    query: &ThreadQuery,
+    me: &str,
+    mut on_page: F,
+) -> Result<()>
+where
+    F: FnMut(ThreadPage) -> Fut,
+    Fut: Future<Output = ()>,
+{
+    let mut query = query.clone();
+    query.page_token = None;
+    query.max_results = PAGE_SIZE;
+    let id_page = client.list_thread_id_page(&query).await?;
+    if id_page.ids.is_empty() {
+        on_page(ThreadPage::default()).await;
+        return Ok(());
+    }
+    let mut shown: Vec<ThreadSummary> = Vec::with_capacity(id_page.ids.len());
+    for batch in id_page.ids.chunks(BATCH_SIZE) {
+        let (summaries, seen) = client.fetch_summaries(batch.to_vec(), me).await?;
+        shown.extend(summaries);
+        on_page(page_of(
+            shown.clone(),
+            seen,
+            id_page.next_page_token.clone(),
+            id_page.estimate,
+        ))
+        .await;
+    }
+    Ok(())
+}
+
+/// Where infinite scrolling stands for the view on screen: conversation ids already listed
+/// by Gmail but not yet fetched, and the token for the listing page after them. It is cheap
+/// to clone, so a task works on a copy and only a *completed* batch replaces the original;
+/// a task that is aborted (the person went somewhere else) loses nothing.
+#[derive(Debug, Clone, Default)]
+pub struct MoreState {
+    pub pending: VecDeque<String>,
+    pub token: Option<String>,
+    pub estimate: Option<u32>,
+}
+
+impl MoreState {
+    pub fn from_page(page: &ThreadPage) -> Self {
+        Self {
+            pending: VecDeque::new(),
+            token: page.next_page_token.clone(),
+            estimate: Some(page.total_estimate),
+        }
+    }
+
+    pub fn has_more(&self) -> bool {
+        !self.pending.is_empty() || self.token.is_some()
+    }
+}
+
+/// Removes and returns up to `n` ids from the front.
+fn take_batch(pending: &mut VecDeque<String>, n: usize) -> Vec<String> {
+    let n = n.min(pending.len());
+    pending.drain(..n).collect()
+}
+
+/// One step of infinite scrolling: [`BATCH_SIZE`] more conversations (three concurrent
+/// `threads.get`), preceded by one `threads.list` only when the queue of known ids has run
+/// low. Returns the rows, the senders seen, and the state to continue from. The caller keeps
+/// asking while the person is still scrolling and simply aborts the task to stop.
+pub async fn load_more_batch(
+    db: &CacheDb,
+    client: &GmailClient,
+    query: &ThreadQuery,
+    me: &str,
+    mut state: MoreState,
+) -> Result<(Vec<ThreadSummary>, Vec<Address>, MoreState)> {
+    // An empty listing page that still has a token is legal; bound the retries anyway.
+    for _ in 0..3 {
+        if state.pending.len() >= BATCH_SIZE {
+            break;
+        }
+        let Some(token) = state.token.take() else {
+            break;
+        };
+        let mut next = query.clone();
+        next.page_token = Some(token);
+        next.max_results = PAGE_SIZE;
+        let page = client.list_thread_id_page(&next).await?;
+        state.pending.extend(page.ids);
+        state.token = page.next_page_token;
+        state.estimate = page.estimate.or(state.estimate);
+    }
+    let ids = take_batch(&mut state.pending, BATCH_SIZE);
+    if ids.is_empty() {
+        return Ok((Vec::new(), Vec::new(), state));
+    }
+    let (summaries, seen) = client.fetch_summaries(ids, me).await?;
+    {
+        let rows = summaries.clone();
+        best_effort(
+            "caching an older batch",
+            db.run(move |conn| cache::upsert_threads(conn, &rows)).await,
+        );
+    }
+    Ok((summaries, seen, state))
 }
 
 /// What an incremental sync found.
@@ -536,6 +656,23 @@ pub async fn load_body(
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
+
+    #[test]
+    fn batches_come_off_the_front_in_threes_and_the_state_knows_when_it_is_done() {
+        let mut pending: VecDeque<String> = (1..=7).map(|n| n.to_string()).collect();
+        assert_eq!(take_batch(&mut pending, BATCH_SIZE), ["1", "2", "3"]);
+        assert_eq!(take_batch(&mut pending, BATCH_SIZE), ["4", "5", "6"]);
+        assert_eq!(take_batch(&mut pending, BATCH_SIZE), ["7"]);
+        assert!(take_batch(&mut pending, BATCH_SIZE).is_empty());
+
+        let mut state = MoreState::default();
+        assert!(!state.has_more());
+        state.token = Some("t".to_owned());
+        assert!(state.has_more());
+        state.token = None;
+        state.pending.push_back("x".to_owned());
+        assert!(state.has_more());
+    }
 
     #[test]
     fn view_history_keys_are_independent() {

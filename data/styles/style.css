@@ -2,8 +2,11 @@
  *
  * Rules:
  *  - Every custom class is prefixed `gm-` so it can never collide with Adwaita.
- *  - Colours come from libadwaita named colours, so light/dark and the user's
- *    accent colour work without any extra code.
+ *  - Colours come from named colours: libadwaita's own (window_bg_color, accent_bg_color...)
+ *    plus the `gm_*` brand colours. Their values live in palette-dark.css / palette-light.css,
+ *    which app.rs swaps when the appearance changes. Nothing here is hard-wired to a scheme.
+ *  - Surfaces are neutral (no blue cast) and the accent is Gmail red; colour comes from the
+ *    icon pack (data/icons), which this file only complements.
  *  - Row metrics are driven by a density class on the window.
  */
 
@@ -19,7 +22,8 @@ headerbar.gm-header {
 }
 
 .gm-brand-logo {
-  color: @accent_color;
+  /* full-colour app icon: never recoloured */
+  -gtk-icon-style: regular;
 }
 
 .gm-brand-title {
@@ -35,18 +39,18 @@ searchentry.gm-search {
   border-radius: 24px;
   border: 1px solid transparent;
   box-shadow: none;
-  background-color: mix(@window_bg_color, @window_fg_color, 0.07);
+  background-color: alpha(@window_fg_color, 0.09);
   transition: background-color 150ms ease, box-shadow 150ms ease;
 }
 
 searchentry.gm-search:hover {
-  background-color: mix(@window_bg_color, @window_fg_color, 0.10);
+  background-color: alpha(@window_fg_color, 0.13);
 }
 
 searchentry.gm-search:focus-within {
   background-color: @view_bg_color;
   border-color: alpha(@accent_bg_color, 0.55);
-  box-shadow: 0 1px 8px alpha(black, 0.18);
+  box-shadow: 0 2px 12px alpha(black, 0.35);
 }
 
 /* ---------- Sidebar ------------------------------------------------------ */
@@ -63,18 +67,18 @@ button.gm-compose {
   font-weight: 600;
   color: @window_fg_color;
   background-image: none;
-  background-color: mix(@window_bg_color, @accent_bg_color, 0.30);
-  box-shadow: 0 1px 3px alpha(black, 0.20);
+  background-color: mix(@window_bg_color, @accent_bg_color, 0.34);
+  box-shadow: 0 1px 3px alpha(black, 0.30);
   transition: background-color 150ms ease, box-shadow 150ms ease;
 }
 
 button.gm-compose:hover {
-  background-color: mix(@window_bg_color, @accent_bg_color, 0.42);
-  box-shadow: 0 2px 6px alpha(black, 0.26);
+  background-color: mix(@window_bg_color, @accent_bg_color, 0.46);
+  box-shadow: 0 3px 10px alpha(black, 0.40);
 }
 
 button.gm-compose:active {
-  background-color: mix(@window_bg_color, @accent_bg_color, 0.50);
+  background-color: mix(@window_bg_color, @accent_bg_color, 0.56);
 }
 
 list.gm-nav {
@@ -96,16 +100,22 @@ list.gm-nav > row:hover {
 list.gm-nav > row:selected {
   font-weight: 700;
   color: @window_fg_color;
-  background-color: mix(@window_bg_color, @accent_bg_color, 0.24);
+  background-color: mix(@window_bg_color, @accent_bg_color, 0.26);
 }
 
+/* The icons carry their own colours; do not fade them. */
 .gm-nav-icon {
-  opacity: 0.75;
+  opacity: 1;
 }
 
 .gm-nav-count {
   font-size: 12px;
   font-weight: 700;
+  color: alpha(@window_fg_color, 0.75);
+}
+
+list.gm-nav > row:selected .gm-nav-count {
+  color: @window_fg_color;
 }
 
 .gm-nav-heading {
@@ -148,10 +158,17 @@ button.gm-tab:hover {
 }
 
 button.gm-tab:checked {
-  color: @accent_color;
-  border-bottom-color: @accent_color;
+  color: @window_fg_color;
+  border-bottom-color: @accent_bg_color;
   background-color: transparent;
 }
+
+/* Each category tab takes the colour of its icon, like gmail.com. */
+button.gm-tab-primary:checked    { border-bottom-color: @gm_red; }
+button.gm-tab-promotions:checked { border-bottom-color: @gm_yellow; }
+button.gm-tab-social:checked     { border-bottom-color: @gm_blue; }
+button.gm-tab-updates:checked    { border-bottom-color: @gm_green; }
+button.gm-tab-forums:checked     { border-bottom-color: @gm_green; }
 
 /* ---------- Thread list -------------------------------------------------- */
 
@@ -164,23 +181,26 @@ listview.gm-thread-list > row {
   background-color: transparent;
 }
 
+/* Like Gmail: read mail sits slightly back (darker), unread mail is the bright surface. */
 .gm-thread-row {
   padding: 0 16px;
   min-height: 64px;
   border-bottom: 1px solid alpha(@window_fg_color, 0.07);
-  transition: background-color 120ms ease;
+  background-color: mix(@view_bg_color, @window_bg_color, 0.55);
+  transition: background-color 120ms ease, box-shadow 120ms ease;
 }
 
 .gm-thread-row:hover {
-  background-color: alpha(@window_fg_color, 0.05);
+  background-color: mix(@view_bg_color, @window_fg_color, 0.07);
+  box-shadow: 0 1px 4px alpha(black, 0.35);
 }
 
 .gm-thread-row.gm-unread {
-  background-color: mix(@view_bg_color, @accent_bg_color, 0.07);
+  background-color: @view_bg_color;
 }
 
 .gm-thread-row.gm-unread:hover {
-  background-color: mix(@view_bg_color, @accent_bg_color, 0.13);
+  background-color: mix(@view_bg_color, @window_fg_color, 0.09);
 }
 
 .gm-sender,
@@ -205,12 +225,18 @@ listview.gm-thread-list > row {
   color: @view_fg_color;
 }
 
+/* Read mail: quieter sender and subject, as in Gmail. */
+.gm-thread-row:not(.gm-unread) .gm-sender,
+.gm-thread-row:not(.gm-unread) .gm-subject {
+  color: alpha(@view_fg_color, 0.78);
+}
+
 .gm-star {
   color: alpha(@view_fg_color, 0.40);
 }
 
 .gm-star.gm-starred {
-  color: #f4b400;
+  color: @gm_yellow;
 }
 
 .gm-attachment {
@@ -241,7 +267,7 @@ listview.gm-thread-list > row {
 }
 
 .gm-message.gm-unread {
-  background-color: mix(@view_bg_color, @accent_bg_color, 0.07);
+  background-color: mix(@view_bg_color, @window_fg_color, 0.05);
 }
 
 .gm-message-sender {
@@ -329,7 +355,7 @@ listview.gm-thread-list > row {
  * not just Adwaita's faint default, because there is no separate focus ring yet. */
 listview.gm-thread-list > row:selected,
 listview.gm-thread-list > row:selected:hover {
-  background-color: alpha(@accent_bg_color, 0.14);
+  background-color: alpha(@accent_bg_color, 0.16);
   box-shadow: inset 3px 0 0 0 @accent_bg_color;
 }
 
@@ -364,8 +390,8 @@ listview.gm-thread-list:focus-within > row:selected {
   border-radius: 8px;
   font-size: 11px;
   font-weight: 600;
-  color: @accent_color;
-  background-color: alpha(@accent_bg_color, 0.14);
+  color: @gm_yellow;
+  background-color: alpha(@gm_yellow, 0.16);
 }
 
 /* ---------- Labels (M5) -------------------------------------------------------- */
@@ -477,4 +503,43 @@ paned .gm-conversation-title {
   padding: 8px 10px;
   border-radius: 6px;
   background: alpha(#1a56db, 0.08);
+}
+
+/* ---------- Avatars: flat Gmail-style colours (no blue gradients) ----------------- */
+
+avatar {
+  font-weight: 600;
+}
+
+avatar.color1  { background: #ea4335; color: #fff; }
+avatar.color2  { background: #f4511e; color: #fff; }
+avatar.color3  { background: #fbbc04; color: rgba(0, 0, 0, 0.8); }
+avatar.color4  { background: #34a853; color: #fff; }
+avatar.color5  { background: #0f9d58; color: #fff; }
+avatar.color6  { background: #00acc1; color: #fff; }
+avatar.color7  { background: #a142f4; color: #fff; }
+avatar.color8  { background: #d81b60; color: #fff; }
+avatar.color9  { background: #8d6e63; color: #fff; }
+avatar.color10 { background: #f09300; color: rgba(0, 0, 0, 0.8); }
+avatar.color11 { background: #7cb342; color: rgba(0, 0, 0, 0.8); }
+avatar.color12 { background: #c5221f; color: #fff; }
+avatar.color13 { background: #ab47bc; color: #fff; }
+avatar.color14 { background: #5f6368; color: #fff; }
+
+/* ---------- Infinite scroll ------------------------------------------------------- */
+
+/* "Loading more" pill floating over the bottom of the list while older mail streams in. */
+.gm-more-pill {
+  margin: 0 0 14px 0;
+  padding: 6px 16px 6px 12px;
+  border-radius: 18px;
+  font-size: 12px;
+  font-weight: 600;
+  color: @window_fg_color;
+  background-color: mix(@view_bg_color, @window_fg_color, 0.14);
+  box-shadow: 0 2px 10px alpha(black, 0.5);
+}
+
+.gm-more-pill spinner {
+  color: @gm_red;
 }

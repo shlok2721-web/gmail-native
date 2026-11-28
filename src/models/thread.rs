@@ -104,6 +104,60 @@ impl ThreadPage {
     }
 }
 
+/// Toolbar text for an infinitely scrolled list: `"63 of ~2,481"`, or just `"63"` once the
+/// estimate (which Gmail only approximates) is no larger than what is already loaded.
+pub fn loaded_label(loaded: u32, estimate: u32) -> String {
+    match (loaded, estimate) {
+        (0, _) => String::new(),
+        (n, e) if e > n => format!("{} of ~{}", group_thousands(n), group_thousands(e)),
+        (n, _) => group_thousands(n),
+    }
+}
+
+/// Whether two rows would look the same on screen. `ThreadSummary` is deliberately not
+/// `PartialEq` (it holds a timestamp that changes on every parse), so refreshes compare
+/// exactly the fields a row displays.
+pub fn same_row(a: &ThreadSummary, b: &ThreadSummary) -> bool {
+    a.id == b.id
+        && a.unread == b.unread
+        && a.starred == b.starred
+        && a.has_attachment == b.has_attachment
+        && a.message_count == b.message_count
+        && a.last_message_at == b.last_message_at
+        && a.snoozed_until == b.snoozed_until
+        && a.subject == b.subject
+        && a.snippet == b.snippet
+        && a.participants == b.participants
+        && a.label_ids == b.label_ids
+}
+
+/// The list after a background refresh of its first page.
+///
+/// A refresh only re-reads the newest rows, but the person may have scrolled hundreds of
+/// rows down (infinite scroll). Replacing the list with the refreshed head would throw the
+/// rest away, so the rows beyond the head are kept, unless they cannot belong there any more:
+/// a kept row must not be in the fresh head and must be no newer than the head's oldest row
+/// (anything newer that the head does not list was archived, trashed or moved meanwhile).
+/// When the old list is no longer than the fresh one there is no tail to keep.
+pub fn merge_refreshed(fresh: Vec<ThreadSummary>, old: &[ThreadSummary]) -> Vec<ThreadSummary> {
+    let Some(oldest_fresh) = fresh.last().map(|t| t.last_message_at) else {
+        return fresh;
+    };
+    if old.len() <= fresh.len() {
+        return fresh;
+    }
+    let tail: Vec<ThreadSummary> = old
+        .iter()
+        .filter(|row| {
+            row.last_message_at <= oldest_fresh && !fresh.iter().any(|head| head.id == row.id)
+        })
+        .cloned()
+        .collect();
+    let mut merged = fresh;
+    merged.extend(tail);
+    merged
+}
+
 /// Gmail-style list timestamp: time today, "Yesterday", weekday this week,
 /// then "Nov 18", then "Nov 18, 2025" for previous years.
 pub fn format_list_date(date: DateTime<Local>, now: DateTime<Local>) -> String {
@@ -120,7 +174,7 @@ pub fn format_list_date(date: DateTime<Local>, now: DateTime<Local>) -> String {
     }
 }
 
-fn group_thousands(n: u32) -> String {
+pub fn group_thousands(n: u32) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, ch) in digits.chars().enumerate() {
@@ -136,6 +190,69 @@ fn group_thousands(n: u32) -> String {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    fn row(id: &str, minutes_ago: i64) -> ThreadSummary {
+        ThreadSummary {
+            id: ThreadId::new(id.to_owned()),
+            participants: Vec::new(),
+            subject: id.to_owned(),
+            snippet: String::new(),
+            last_message_at: DateTime::<Utc>::from_timestamp(1_700_000_000 - minutes_ago * 60, 0)
+                .unwrap(),
+            message_count: 1,
+            unread: false,
+            starred: false,
+            has_attachment: false,
+            label_ids: Vec::new(),
+            snoozed_until: None,
+        }
+    }
+
+    fn ids(rows: &[ThreadSummary]) -> Vec<&str> {
+        rows.iter().map(|t| t.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_scrolled_tail_and_drops_what_left_the_view() {
+        // Old list: 6 rows loaded by scrolling. The fresh head is a new row `n`, then `a`, `b`.
+        // `c`, `d`, `e` are older than the head's oldest row `b`, so they stay as the tail.
+        // `x` is newer than `b` yet missing from the fresh head: it was archived meanwhile.
+        let old = vec![
+            row("a", 10),
+            row("x", 15),
+            row("b", 20),
+            row("c", 30),
+            row("d", 40),
+            row("e", 50),
+        ];
+        let fresh = vec![row("n", 1), row("a", 10), row("b", 20)];
+        let merged = merge_refreshed(fresh, &old);
+        assert_eq!(ids(&merged), ["n", "a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn a_refresh_of_a_list_that_never_scrolled_just_replaces_it() {
+        let old = vec![row("a", 10), row("b", 20)];
+        let fresh = vec![row("b", 20)];
+        assert_eq!(ids(&merge_refreshed(fresh, &old)), ["b"]);
+        assert!(merge_refreshed(Vec::new(), &old).is_empty());
+    }
+
+    #[test]
+    fn rows_are_compared_by_what_they_display() {
+        let a = row("a", 10);
+        let mut b = a.clone();
+        assert!(same_row(&a, &b));
+        b.unread = true;
+        assert!(!same_row(&a, &b));
+    }
+
+    #[test]
+    fn loaded_label_shows_progress_against_the_estimate() {
+        assert_eq!(loaded_label(0, 100), "");
+        assert_eq!(loaded_label(63, 2481), "63 of ~2,481");
+        assert_eq!(loaded_label(63, 40), "63");
+    }
 
     fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Local> {
         Local.with_ymd_and_hms(y, m, d, h, min, 0).single().unwrap()

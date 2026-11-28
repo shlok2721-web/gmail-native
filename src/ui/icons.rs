@@ -1,33 +1,49 @@
 //! Every icon the UI uses, as one typed [`Icon`] enum.
 //!
 //! Nothing is embedded in the binary and no network/API call is involved: icons are
-//! symbolic icon names resolved by GTK from the system theme (Adwaita), so they follow
-//! light/dark mode and the accent colour for free. The Gmail API only supplies *keys*
-//! (label ids, MIME types, file names); [`for_gmail_label_id`], [`for_label`] and
-//! [`for_attachment`] map those keys to an [`Icon`].
+//! symbolic icon names resolved by GTK from the system theme (Adwaita), unless a file
+//! replaces them. The Gmail API only supplies *keys* (label ids, MIME types, file names);
+//! [`for_gmail_label_id`], [`for_label`] and [`for_attachment`] map those keys to an [`Icon`].
 //!
-//! # Replacing an icon
+//! # Replacing an icon (the config-folder way)
 //!
-//! Drop `<icon-name>.svg` (or `.png`) into an icon directory, e.g.
-//! `~/.local/share/gmail-native/icons/starred-symbolic.svg`. Directories are scanned once
-//! by [`install_icon_directory`], in this order (first match wins, `.svg` beats `.png`):
+//! On start-up [`initialize_icon_placeholders`] fills `~/.config/gmail-native/icons/` with
+//! one empty shell per icon, named after the icon's Rust variant:
 //!
-//! 1. `$GMAIL_NATIVE_ICON_DIR`
-//! 2. `$XDG_DATA_HOME/gmail-native/icons` (default `~/.local/share/gmail-native/icons`)
-//! 3. `<source tree>/data/icons` (development)
-//! 4. `/usr/share/gmail-native/icons` (installed)
+//! ```text
+//! ~/.config/gmail-native/icons/Inbox.png.inactive
+//! ~/.config/gmail-native/icons/StarOn.png.inactive
+//! ~/.config/gmail-native/icons/Compose.png.inactive
+//! ```
 //!
-//! A file named exactly like the icon (`starred-symbolic.svg`) is a *symbolic* icon: GTK
-//! recolours it to the theme's foreground, so it must be drawn with fills. A **full-colour**
-//! icon (such as the bundled pack in `data/icons`) must be saved *without* the `-symbolic`
-//! suffix (`starred.svg`): the loader accepts that name for the same icon, and GTK then
-//! leaves its colours alone. An exact-name file wins over the plain one. Overrides apply to
-//! icons created through [`Icon::gicon`] / [`Icon::image`] / [`Icon::set_on`]. A name without
-//! a file falls back to the theme, and to [`Icon::fallback`] if the theme
-//! lacks it.
+//! Save your own artwork as `Inbox.svg` (any colours, no renaming needed) or as
+//! `Inbox.png` (replace the shell's content with a real PNG, then drop `.inactive`) and
+//! restart the app. A shell is created only when *neither* `<Name>.svg` nor `<Name>.png`
+//! exists, and an existing file is never overwritten, so your work is safe across updates.
+//! A file that is not really an SVG/PNG is ignored and the built-in icon stays.
+//!
+//! Files are used as full-colour images (they are not recoloured by the theme), so a
+//! colourful SVG stays colourful.
+//!
+//! # Other icon directories (packagers, development)
+//!
+//! Scanned once by [`install_icon_directory`], highest priority first, `.svg` beating `.png`:
+//!
+//! 1. `~/.config/gmail-native/icons` (`<IconName>.svg|png`, described above)
+//! 2. `$GMAIL_NATIVE_ICON_DIR`
+//! 3. `$XDG_DATA_HOME/gmail-native/icons` (default `~/.local/share/gmail-native/icons`)
+//! 4. `<source tree>/data/icons` (development)
+//! 5. `/usr/share/gmail-native/icons` (installed)
+//!
+//! Directories 2-5 use *theme names*: `starred-symbolic.svg` is a symbolic icon that GTK
+//! recolours to the theme's foreground; a full-colour icon (such as the bundled pack in
+//! `data/icons`) is saved *without* the `-symbolic` suffix (`starred.svg`) and the loader
+//! accepts that name for the same icon. An exact-name file wins over the plain one. A name
+//! without a file falls back to the theme, and to [`Icon::fallback`] if the theme lacks it.
 
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -56,7 +72,16 @@ macro_rules! define_icons {
             #[allow(dead_code)]
             pub const ALL: &'static [Icon] = &[ $( Icon::$variant, )* ];
 
-            /// GTK icon name; also the file stem for overrides (`<name>.svg`).
+            /// File stem used in the user's icon folder: the variant's own name, e.g.
+            /// `StarOn` for `StarOn.svg` / `StarOn.png.inactive`. Stable and case-sensitive.
+            pub const fn stem(self) -> &'static str {
+                match self {
+                    $( Icon::$variant => stringify!($variant), )*
+                }
+            }
+
+            /// GTK icon name, which is also the file stem of bundled theme-name overrides
+            /// (`<name>.svg`).
             pub const fn name(self) -> &'static str {
                 match self {
                     $( Icon::$variant => $name, )*
@@ -374,7 +399,8 @@ fn lookup<'a>(files: &'a HashMap<String, PathBuf>, name: &str) -> Option<&'a Pat
         .map(PathBuf::as_path)
 }
 
-/// Directories searched for overrides, highest priority first (see the module docs).
+/// Theme-name directories searched for overrides, highest priority first (see the module
+/// docs). The user's config folder is handled separately: it is keyed by [`Icon::stem`].
 fn icon_directories() -> Vec<PathBuf> {
     let mut dirs = Vec::with_capacity(4);
     if let Some(dir) = std::env::var_os("GMAIL_NATIVE_ICON_DIR").filter(|v| !v.is_empty()) {
@@ -403,11 +429,32 @@ fn user_data_dir() -> Option<PathBuf> {
         })
 }
 
-/// Collect `<name>.svg|png` files of one directory. `.svg` wins over `.png` within the
-/// directory; entries already present in `found` (from a higher-priority directory) win.
-fn scan_directory(dir: &Path, found: &mut HashMap<String, PathBuf>) {
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// Cheap sanity check so a placeholder that was renamed to `.png` without real artwork (or
+/// any other junk) cannot blank an icon: such a file is skipped and the built-in icon stays.
+fn looks_like_image(path: &Path, is_svg: bool) -> bool {
+    let mut head = [0u8; 512];
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let Ok(read) = file.read(&mut head) else {
+        return false;
+    };
+    let head = &head[..read];
+    if is_svg {
+        // Allow a BOM, an XML declaration, comments or a doctype before the root element.
+        String::from_utf8_lossy(head).contains("<svg")
+    } else {
+        head.starts_with(PNG_SIGNATURE)
+    }
+}
+
+/// Collect the usable `<stem>.svg|png` files of one directory as `stem -> path`. `.svg` wins
+/// over `.png` within the directory. `.png.inactive` shells and other extensions are ignored.
+fn scan_stems(dir: &Path) -> HashMap<String, PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
-        return;
+        return HashMap::new();
     };
     let mut local: HashMap<String, (bool, PathBuf)> = HashMap::new();
     for entry in entries.flatten() {
@@ -427,6 +474,10 @@ fn scan_directory(dir: &Path, found: &mut HashMap<String, PathBuf>) {
             Ok(meta) if meta.is_file() && meta.len() <= MAX_OVERRIDE_BYTES => {}
             _ => continue,
         }
+        if !looks_like_image(&path, is_svg) {
+            tracing::debug!(file = %path.display(), "ignoring an icon file that is not a valid image");
+            continue;
+        }
         match local.get(stem) {
             Some((existing_is_svg, _)) if *existing_is_svg || !is_svg => {}
             _ => {
@@ -434,21 +485,111 @@ fn scan_directory(dir: &Path, found: &mut HashMap<String, PathBuf>) {
             }
         }
     }
-    for (name, (_, path)) in local {
+    local.into_iter().map(|(k, (_, path))| (k, path)).collect()
+}
+
+/// Folds one directory's files (keyed by theme name) into `found`; entries already present
+/// (from a higher-priority directory) win.
+fn scan_directory(dir: &Path, found: &mut HashMap<String, PathBuf>) {
+    for (name, path) in scan_stems(dir) {
         found.entry(name).or_insert(path);
     }
 }
 
-/// Scan the icon directories once and register them with GTK's icon theme (which also makes
-/// a `hicolor/` layout inside them work). Call after GTK is initialised and before the first
-/// window is built; later calls are ignored.
+/// The user's config-folder replacements, keyed by theme name so they take the same route
+/// as every other override. Registered under the icon's *exact* name, which beats a plain
+/// bundled file of the same icon (see [`lookup`]).
+fn scan_config_icons(dir: &Path) -> HashMap<String, PathBuf> {
+    let mut stems = scan_stems(dir);
+    Icon::ALL
+        .iter()
+        .filter_map(|icon| Some((icon.name().to_owned(), stems.remove(icon.stem())?)))
+        .collect()
+}
+
+/// Content of a freshly created `<IconName>.png.inactive` shell. Deliberately not an image.
+const PLACEHOLDER_TEXT: &[u8] =
+    b"Placeholder. Save <IconName>.svg next to this file (colours are kept), or put a real PNG\n\
+      here and rename it to <IconName>.png. Then restart the app.\n";
+
+const ICONS_README: &str = "\
+Custom icons for Gmail Native
+=============================
+
+Every icon in the app has an empty placeholder in this folder, for example:
+
+    Inbox.png.inactive
+    StarOn.png.inactive
+
+To replace an icon, save your own artwork next to its placeholder, using the same name:
+
+    Inbox.svg        (any colours; no renaming needed)
+    Inbox.png        (a real PNG; rename the .inactive file or add a new one)
+
+Then restart the app. Placeholders are only created for icons that have no .svg/.png yet, and
+your files are never overwritten or deleted. Delete an .svg/.png to go back to the built-in
+icon. Files that are not valid images are ignored.
+";
+
+/// Create a missing `<IconName>.png.inactive` shell for every icon that has neither an `.svg`
+/// nor a `.png` in `directory`. Existing shells and real files are never touched, so start-up
+/// does not rewrite the user's configuration. Returns how many shells were created.
+pub fn initialize_icon_placeholders(directory: &Path) -> io::Result<usize> {
+    fs::create_dir_all(directory)?;
+    let readme = directory.join("README.txt");
+    if !readme.exists() {
+        // Best effort: the README is a courtesy, the shells are the feature.
+        let _ = fs::write(&readme, ICONS_README);
+    }
+    let mut created = 0;
+    for icon in Icon::ALL {
+        let stem = icon.stem();
+        if directory.join(format!("{stem}.png")).exists()
+            || directory.join(format!("{stem}.svg")).exists()
+        {
+            continue;
+        }
+        let inactive = directory.join(format!("{stem}.png.inactive"));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&inactive)
+        {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(PLACEHOLDER_TEXT) {
+                    let _ = fs::remove_file(&inactive);
+                    return Err(error);
+                }
+                created += 1;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(created)
+}
+
+/// Create the config-folder placeholders, scan every icon directory once and register them
+/// with GTK's icon theme (which also makes a `hicolor/` layout inside them work). Call after
+/// GTK is initialised and before the first window is built; later calls are ignored.
 pub fn install_icon_directory() {
+    let config_dir = crate::config::Config::icons_dir();
+    match initialize_icon_placeholders(&config_dir) {
+        Ok(0) => {}
+        Ok(created) => tracing::info!(created, dir = %config_dir.display(), "icon placeholders created"),
+        Err(error) => {
+            tracing::warn!(%error, dir = %config_dir.display(), "could not prepare the icon folder")
+        }
+    }
+
     let dirs: Vec<PathBuf> = icon_directories()
         .into_iter()
         .filter(|dir| dir.is_dir())
         .collect();
 
-    let mut overrides = HashMap::new();
+    // The config folder is first, so a user's file beats anything bundled or packaged.
+    let mut overrides = scan_config_icons(&config_dir);
+    let from_config = overrides.len();
     for dir in &dirs {
         scan_directory(dir, &mut overrides);
     }
@@ -463,15 +604,12 @@ pub fn install_icon_directory() {
         None => tracing::warn!("no display available; icon search paths not registered"),
     }
 
-    if dirs.is_empty() {
-        tracing::debug!("no icon directory found; using the system icon theme");
-    } else {
-        tracing::info!(
-            directories = dirs.len(),
-            overrides = overrides.len(),
-            "icon directories registered"
-        );
-    }
+    tracing::info!(
+        directories = dirs.len(),
+        overrides = overrides.len(),
+        from_config,
+        "icon directories registered"
+    );
     let _ = OVERRIDES.set(overrides);
 }
 
@@ -512,6 +650,81 @@ mod tests {
             lookup(&files, "starred"),
             Some(Path::new("/icons/starred.svg"))
         );
+    }
+
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "gmail-native-icons-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn stems_are_unique_file_safe_and_named_after_the_variant() {
+        let mut seen = HashSet::new();
+        for icon in Icon::ALL {
+            let stem = icon.stem();
+            assert!(!stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphanumeric()));
+            assert!(seen.insert(stem), "duplicate stem {stem}");
+        }
+        assert_eq!(Icon::StarOn.stem(), "StarOn");
+        assert_eq!(Icon::Compose.stem(), "Compose");
+    }
+
+    #[test]
+    fn placeholders_are_created_once_and_never_overwrite_user_files() {
+        let dir = scratch_dir("placeholders");
+        let created = initialize_icon_placeholders(&dir).unwrap();
+        assert_eq!(created, Icon::ALL.len());
+        assert!(dir.join("Inbox.png.inactive").is_file());
+        assert!(dir.join("README.txt").is_file());
+
+        // A second start creates nothing.
+        assert_eq!(initialize_icon_placeholders(&dir).unwrap(), 0);
+
+        // The user edits one shell and supplies an SVG for another icon.
+        fs::write(dir.join("Inbox.png.inactive"), b"my notes").unwrap();
+        fs::write(dir.join("Compose.svg"), b"<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        fs::remove_file(dir.join("Compose.png.inactive")).unwrap();
+        assert_eq!(initialize_icon_placeholders(&dir).unwrap(), 0);
+        assert_eq!(fs::read(dir.join("Inbox.png.inactive")).unwrap(), b"my notes");
+        // No shell comes back for an icon that now has a real file.
+        assert!(!dir.join("Compose.png.inactive").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_folder_files_override_by_icon_name_and_junk_is_ignored() {
+        let dir = scratch_dir("override");
+        initialize_icon_placeholders(&dir).unwrap();
+        fs::write(dir.join("StarOn.svg"), b"<?xml version='1.0'?><svg/>").unwrap();
+        // A placeholder renamed to .png without real artwork must not blank the icon.
+        fs::copy(dir.join("Inbox.png.inactive"), dir.join("Inbox.png")).unwrap();
+        // A real PNG signature is accepted.
+        let mut png = PNG_SIGNATURE.to_vec();
+        png.extend_from_slice(&[0; 32]);
+        fs::write(dir.join("Compose.png"), png).unwrap();
+
+        let found = scan_config_icons(&dir);
+        assert_eq!(
+            found.get(Icon::StarOn.name()).map(PathBuf::as_path),
+            Some(dir.join("StarOn.svg").as_path())
+        );
+        assert!(found.contains_key(Icon::Compose.name()));
+        assert!(!found.contains_key(Icon::Inbox.name()), "junk .png was used");
+
+        // The exact icon name beats a bundled full-colour file of the same icon.
+        let mut all = found;
+        all.insert("starred".to_owned(), PathBuf::from("/bundled/starred.svg"));
+        assert_eq!(
+            lookup(&all, "starred-symbolic"),
+            Some(dir.join("StarOn.svg").as_path())
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

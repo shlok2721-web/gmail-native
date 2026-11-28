@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><rect width="1024" height="1024" rx="230" fill="#4285f4"/><rect x="292" y="200" width="440" height="500" rx="48" fill="#ffffff"/><path d="M372 320h280M372 410h200" stroke="#4285f4" stroke-width="44" stroke-linecap="round"/><path d="M192 476q0-40 40-24l280 130 280-130q40-16 40 24v300q0 60-60 60H252q-60 0-60-60z" fill="#fbbc04"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Envelope in the Google palette used by the icon pack: red M, green and yellow sides. -->
+  <rect x="96" y="208" width="832" height="608" rx="96" fill="#ffffff"/>
+  <path d="M96 304q0-96 96-96h40v608h-40q-96 0-96-96z" fill="#34a853"/>
+  <path d="M928 304q0-96-96-96h-40v608h40q96 0 96-96z" fill="#fbbc04"/>
+  <path d="M232 208L512 480L792 208V372L512 640L232 372z" fill="#ea4335"/>
+  <path d="M232 372L372 506L232 640z" fill="#c5221f"/>
+  <path d="M792 372L652 506L792 640z" fill="#c5221f"/>
+</svg>

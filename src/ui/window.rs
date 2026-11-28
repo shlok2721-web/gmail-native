@@ -29,7 +29,7 @@ use crate::gmail::credential_store;
 use crate::gmail::labels;
 use crate::gmail::mime::new_message_id;
 use crate::gmail::send::{Confirmation, SendResult};
-use crate::gmail::threads::{ThreadQuery, PAGE_SIZE};
+use crate::gmail::threads::ThreadQuery;
 use crate::models::account::{own_addresses, SendAs};
 use crate::models::action::ThreadAction;
 use crate::models::body::MessageBody;
@@ -64,7 +64,6 @@ const CONSENT_HOST_PREFIX: &str = "https://accounts.google.com/";
 const CONSOLE_CREDENTIALS_URL: &str = "https://console.cloud.google.com/apis/credentials";
 /// Desktop apps cannot receive push notifications, so changes are detected by polling
 /// `history.list` (one tiny request) and the list is only reloaded when it reports a change.
-const POLL_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -127,10 +126,20 @@ pub struct Window {
     query: Option<String>,
     /// Incremented for every list request; stale responses are dropped.
     generation: u64,
-    /// `page_tokens[i]` is the token that fetches page `i` (page 0 has none).
-    page_index: u32,
-    page_tokens: Vec<Option<String>>,
-    next_token: Option<String>,
+    /// Incremented whenever the person goes somewhere else (mailbox, tab, search, refresh,
+    /// sign-out). Older-mail batches carry it, so one that outlived its view is dropped.
+    view_id: u64,
+    /// The first load of the current view (cache, then Gmail in batches of three).
+    load_task: Option<tokio::task::JoinHandle<()>>,
+    /// An incremental history sync of the current view.
+    sync_task: Option<tokio::task::JoinHandle<()>>,
+    /// The older-mail batch in flight, if any. Aborted the moment it stops being the most
+    /// important thing: a view change, or a conversation being opened.
+    more_task: Option<tokio::task::JoinHandle<()>>,
+    /// Where infinite scroll continues for the current view.
+    more: sync::MoreState,
+    /// After a failed batch, wait a few seconds before trying again.
+    more_blocked_until: Option<Instant>,
     history_id: Option<String>,
     poller: Option<tokio::task::JoinHandle<()>>,
     open_thread: Option<ThreadId>,
@@ -190,14 +199,26 @@ pub enum WindowInput {
     CategorySelected(Category),
     Search(String),
     Refresh,
-    NextPage,
-    PreviousPage,
+    /// Fetch the next batch of older conversations (infinite scroll, or the `]` shortcut).
+    LoadMore,
     // async results
     LabelsLoaded(LabelsSnapshot),
     LabelsFailed(String),
     PageLoaded {
         generation: u64,
         page: ThreadPage,
+        /// A background refresh of the newest rows (merged into the list), not a new view.
+        refresh: bool,
+    },
+    MoreLoaded {
+        view_id: u64,
+        threads: Vec<ThreadSummary>,
+        seen: Vec<Address>,
+        state: sync::MoreState,
+    },
+    MoreFailed {
+        view_id: u64,
+        message: String,
     },
     PageFailed {
         generation: u64,
@@ -515,6 +536,8 @@ impl Window {
         }
         self.settings.emit(SettingsInput::SetLabels(Vec::new()));
         self.generation += 1; // drop any in-flight list responses
+        self.view_id += 1;
+        self.cancel_loading();
         self.config.account = None;
         self.persist();
         self.header.emit(HeaderInput::SetAccount(None));
@@ -528,8 +551,9 @@ impl Window {
             previous.abort();
         }
         let input = Self::input(sender);
+        let period = self.config.sync.poll_interval();
         self.poller = Some(relm4::spawn(async move {
-            let mut interval = tokio::time::interval(POLL_INTERVAL);
+            let mut interval = tokio::time::interval(period);
             interval.tick().await; // the first tick completes immediately
             loop {
                 interval.tick().await;
@@ -556,17 +580,38 @@ impl Window {
         });
     }
 
-    /// New view (mailbox, tab or search): back to the first page.
+    /// Stops everything the current view is loading. Called first on every view change so
+    /// the next view's requests do not queue behind (or compete with) the old view's.
+    /// Aborting a task drops its futures, which cancels the HTTP requests in flight.
+    fn cancel_loading(&mut self) {
+        for task in [
+            self.load_task.take(),
+            self.sync_task.take(),
+            self.more_task.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            task.abort();
+        }
+        self.more = sync::MoreState::default();
+        self.more_blocked_until = None;
+    }
+
+    fn is_loading_first_page(&self) -> bool {
+        self.load_task.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    /// New view (mailbox, tab or search): whatever the old one was doing stops, and the
+    /// new one starts at once.
     fn reload(&mut self, sender: &ComponentSender<Self>) {
         self.inbox
             .emit(InboxInput::SetTabsVisible(self.is_inbox_view()));
-        self.page_index = 0;
-        self.page_tokens = vec![None];
-        self.next_token = None;
         self.load_page(sender, false);
     }
 
-    /// Fetches the current page. `quiet` skips the spinner (background refreshes).
+    /// Fetches the current view's first page. `quiet` skips the spinner and keeps what the
+    /// person has scrolled to (background refreshes).
     fn load_page(&mut self, sender: &ComponentSender<Self>, quiet: bool) {
         let Some(session) = self.session.clone() else {
             return;
@@ -574,25 +619,44 @@ impl Window {
         self.generation += 1;
         let generation = self.generation;
 
-        let category = self.is_inbox_view().then_some(self.category);
-        let mut query = ThreadQuery::for_view(&self.mailbox, category, self.query.as_deref());
-        query.page_token = self
-            .page_tokens
-            .get(self.page_index as usize)
-            .cloned()
-            .flatten();
-
+        // A background refresh that lands while the view's first load is still running takes
+        // that load over: it must behave like the first load (replace, set up scrolling).
+        let was_loading = self.is_loading_first_page();
+        if let Some(task) = self.load_task.take() {
+            task.abort();
+        }
         if !quiet {
+            self.view_id += 1;
+            self.cancel_loading();
             self.inbox.emit(InboxInput::SetLoading);
         }
+        let refresh = quiet && !was_loading;
+
+        let category = self.is_inbox_view().then_some(self.category);
+        let query = ThreadQuery::for_view(&self.mailbox, category, self.query.as_deref());
         let input = Self::input(sender);
-        if self.page_index == 0 && !self.is_snoozed_view() && sync::is_cacheable(&query) {
+        let me = session.account.email_address.clone();
+
+        let report = move |error: AppError, delivered: bool, input: &Sender<WindowInput>| {
+            if error.is_signed_out() {
+                input.emit(WindowInput::SessionExpired(error.user_message()));
+            } else if delivered {
+                input.emit(WindowInput::SyncFailedQuiet(error.user_message()));
+            } else {
+                input.emit(WindowInput::PageFailed {
+                    generation,
+                    message: error.user_message(),
+                });
+            }
+        };
+
+        if !self.is_snoozed_view() && sync::is_cacheable(&query) {
+            // Mailbox views: cache first, then Gmail in batches of three.
             let key = self.view_key();
             let keep_n = self.config.sync.clamped_max_cached_messages();
-            let me = session.account.email_address.clone();
             let delivered = Arc::new(AtomicBool::new(false));
             let callback_delivered = delivered.clone();
-            relm4::spawn(async move {
+            self.load_task = Some(relm4::spawn(async move {
                 let result = sync::load_view(
                     &session.db,
                     &session.client,
@@ -602,47 +666,107 @@ impl Window {
                     keep_n,
                     |page| {
                         callback_delivered.store(true, Ordering::Relaxed);
-                        input.emit(WindowInput::PageLoaded { generation, page });
+                        input.emit(WindowInput::PageLoaded {
+                            generation,
+                            page,
+                            refresh,
+                        });
                         std::future::ready(())
                     },
                 )
                 .await;
-                match result {
-                    Ok(()) => {}
-                    Err(error) if error.is_signed_out() => {
-                        input.emit(WindowInput::SessionExpired(error.user_message()))
-                    }
-                    Err(error) if delivered.load(Ordering::Relaxed) => {
-                        input.emit(WindowInput::SyncFailedQuiet(error.user_message()))
-                    }
-                    Err(error) => input.emit(WindowInput::PageFailed {
-                        generation,
-                        message: error.user_message(),
-                    }),
+                if let Err(error) = result {
+                    report(error, delivered.load(Ordering::Relaxed), &input);
                 }
+            }));
+            return;
+        }
+
+        if self.is_snoozed_view() {
+            let local_snoozes = self.snoozes.pairs();
+            self.load_task = Some(relm4::spawn(async move {
+                match session.client.list_snoozed_page(&local_snoozes, &me).await {
+                    Ok(page) => input.emit(WindowInput::PageLoaded {
+                        generation,
+                        page,
+                        refresh,
+                    }),
+                    Err(error) => report(error, false, &input),
+                }
+            }));
+            return;
+        }
+
+        // Search: always asked of Gmail, over all mail, never over what is loaded.
+        let delivered = Arc::new(AtomicBool::new(false));
+        let callback_delivered = delivered.clone();
+        self.load_task = Some(relm4::spawn(async move {
+            let result = sync::load_stream(&session.client, &query, &me, |page| {
+                callback_delivered.store(true, Ordering::Relaxed);
+                input.emit(WindowInput::PageLoaded {
+                    generation,
+                    page,
+                    refresh,
+                });
+                std::future::ready(())
+            })
+            .await;
+            if let Err(error) = result {
+                report(error, delivered.load(Ordering::Relaxed), &input);
+            }
+        }));
+    }
+
+    /// One more batch of older conversations for the current view. The first load of the view
+    /// has priority, and so does a batch already in flight: this never runs two at once.
+    fn load_more(&mut self, sender: &ComponentSender<Self>) {
+        if self.more_task.as_ref().is_some_and(|t| !t.is_finished()) {
+            return; // the inbox is already showing "loading"
+        }
+        let blocked = self
+            .more_blocked_until
+            .is_some_and(|until| Instant::now() < until);
+        let Some(session) = self.session.clone() else {
+            self.inbox.emit(InboxInput::SetLoadingMore(false));
+            return;
+        };
+        if self.is_loading_first_page() || blocked || self.open_thread.is_some() {
+            self.inbox.emit(InboxInput::SetLoadingMore(false));
+            return;
+        }
+        if !self.more.has_more() {
+            // Tell the list it has reached the real end so it stops asking.
+            self.inbox.emit(InboxInput::AppendThreads {
+                threads: Vec::new(),
+                has_more: false,
+                estimate: 0,
             });
             return;
         }
 
-        // Searches, later pages and Snoozed are intentionally fetched directly from Gmail.
-        let local_snoozes = self.is_snoozed_view().then(|| self.snoozes.pairs());
-        relm4::spawn(async move {
-            let me = &session.account.email_address;
-            let result = match &local_snoozes {
-                Some(local) => session.client.list_snoozed_page(local, me).await,
-                None => session.client.list_thread_page(&query, me).await,
-            };
-            match result {
-                Ok(page) => input.emit(WindowInput::PageLoaded { generation, page }),
+        let view_id = self.view_id;
+        let state = self.more.clone();
+        let category = self.is_inbox_view().then_some(self.category);
+        let query = ThreadQuery::for_view(&self.mailbox, category, self.query.as_deref());
+        let me = session.account.email_address.clone();
+        let input = Self::input(sender);
+        self.more_task = Some(relm4::spawn(async move {
+            match sync::load_more_batch(&session.db, &session.client, &query, &me, state).await {
+                Ok((threads, seen, state)) => input.emit(WindowInput::MoreLoaded {
+                    view_id,
+                    threads,
+                    seen,
+                    state,
+                }),
                 Err(error) if error.is_signed_out() => {
                     input.emit(WindowInput::SessionExpired(error.user_message()))
                 }
-                Err(error) => input.emit(WindowInput::PageFailed {
-                    generation,
+                Err(error) => input.emit(WindowInput::MoreFailed {
+                    view_id,
                     message: error.user_message(),
                 }),
             }
-        });
+        }));
     }
 
     fn open_conversation(&mut self, id: ThreadId, sender: &ComponentSender<Self>) {
@@ -651,6 +775,12 @@ impl Window {
         };
         self.open_thread = Some(id.clone());
         self.conversation.emit(ConversationInput::SetLoading);
+        // Opening a conversation outranks fetching older mail. The state is untouched, so
+        // scrolling the list again simply resumes where it stopped.
+        if let Some(task) = self.more_task.take() {
+            task.abort();
+        }
+        self.inbox.emit(InboxInput::SetLoadingMore(false));
 
         let me = session.account.email_address.clone();
         let input = Self::input(sender);
@@ -927,7 +1057,6 @@ impl Window {
         self.load_labels(sender);
         if affects_view(&self.mailbox)
             && self.query.is_none()
-            && self.page_index == 0
             && self.open_thread.is_none()
         {
             self.load_page(sender, true);
@@ -1477,8 +1606,8 @@ impl Window {
                 }
             }
             Command::GoTo(label) => self.go_to(Mailbox::System(label), sender),
-            Command::NextPage => sender.input(WindowInput::NextPage),
-            Command::PreviousPage => sender.input(WindowInput::PreviousPage),
+            Command::NextPage => sender.input(WindowInput::LoadMore),
+            Command::PreviousPage => self.inbox.emit(InboxInput::Command(InboxCommand::Top)),
             Command::UndoLast => self.undo_last(sender),
             Command::Help => shortcuts_help::present(Some(self.root.upcast_ref::<gtk::Window>())),
         }
@@ -1612,8 +1741,7 @@ impl SimpleComponent for Window {
                     InboxOutput::CreateLabel { name, ids } => {
                         WindowInput::CreateLabel { name, ids }
                     }
-                    InboxOutput::NextPage => WindowInput::NextPage,
-                    InboxOutput::PreviousPage => WindowInput::PreviousPage,
+                    InboxOutput::LoadMore => WindowInput::LoadMore,
                 });
 
         let conversation =
@@ -1790,9 +1918,12 @@ impl SimpleComponent for Window {
             category: Category::Primary,
             query: None,
             generation: 0,
-            page_index: 0,
-            page_tokens: vec![None],
-            next_token: None,
+            view_id: 0,
+            load_task: None,
+            sync_task: None,
+            more_task: None,
+            more: sync::MoreState::default(),
+            more_blocked_until: None,
             history_id: None,
             poller: None,
             open_thread: None,
@@ -2019,20 +2150,7 @@ impl SimpleComponent for Window {
                 self.load_page(&sender, false);
                 self.load_labels(&sender);
             }
-            WindowInput::NextPage => {
-                if let Some(token) = self.next_token.clone() {
-                    self.page_tokens.truncate(self.page_index as usize + 1);
-                    self.page_tokens.push(Some(token));
-                    self.page_index += 1;
-                    self.load_page(&sender, false);
-                }
-            }
-            WindowInput::PreviousPage => {
-                if self.page_index > 0 {
-                    self.page_index -= 1;
-                    self.load_page(&sender, false);
-                }
-            }
+            WindowInput::LoadMore => self.load_more(&sender),
 
             // ---- async results ----
             WindowInput::LabelsLoaded(snapshot) => {
@@ -2051,12 +2169,44 @@ impl SimpleComponent for Window {
             WindowInput::PageLoaded {
                 generation,
                 mut page,
+                refresh,
             } => {
                 if generation == self.generation {
                     self.learn(&std::mem::take(&mut page.seen));
-                    page.start = self.page_index * PAGE_SIZE;
-                    self.next_token = page.next_page_token.clone();
-                    self.inbox.emit(InboxInput::ShowPage(page));
+                    if refresh {
+                        // A refresh only re-reads the newest rows; how far the person has
+                        // scrolled, and where older mail continues, is unchanged.
+                        self.inbox.emit(InboxInput::RefreshPage(page));
+                    } else {
+                        self.more = sync::MoreState::from_page(&page);
+                        self.inbox.emit(InboxInput::ShowPage(page));
+                    }
+                }
+            }
+            WindowInput::MoreLoaded {
+                view_id,
+                threads,
+                mut seen,
+                state,
+            } => {
+                if view_id == self.view_id {
+                    self.more_task = None;
+                    self.learn(&std::mem::take(&mut seen));
+                    self.more = state;
+                    self.inbox.emit(InboxInput::AppendThreads {
+                        threads,
+                        has_more: self.more.has_more(),
+                        estimate: self.more.estimate.unwrap_or(0),
+                    });
+                }
+            }
+            WindowInput::MoreFailed { view_id, message } => {
+                if view_id == self.view_id {
+                    tracing::debug!(%message, "loading older conversations failed");
+                    self.more_task = None;
+                    self.more_blocked_until = Some(Instant::now() + Duration::from_secs(5));
+                    self.inbox.emit(InboxInput::SetLoadingMore(false));
+                    self.toast("Couldn't load older conversations. Scroll again to retry.");
                 }
             }
             WindowInput::PageFailed {
@@ -2361,8 +2511,12 @@ impl SimpleComponent for Window {
                 let Some(session) = self.session.clone() else {
                     return;
                 };
+                // The view is still filling in: a refresh now would only cancel that work.
+                if self.is_loading_first_page() {
+                    return;
+                }
                 let input = Self::input(&sender);
-                if self.page_index == 0 && !self.is_snoozed_view() {
+                if !self.is_snoozed_view() {
                     let category = self.is_inbox_view().then_some(self.category);
                     let query =
                         ThreadQuery::for_view(&self.mailbox, category, self.query.as_deref());
@@ -2371,7 +2525,10 @@ impl SimpleComponent for Window {
                         let key = self.view_key();
                         let me = session.account.email_address.clone();
                         let keep_n = self.config.sync.clamped_max_cached_messages();
-                        relm4::spawn(async move {
+                        if let Some(previous) = self.sync_task.take() {
+                            previous.abort();
+                        }
+                        self.sync_task = Some(relm4::spawn(async move {
                             let Some(view_history_id) =
                                 sync::stored_view_history_id(&session.db, &key).await
                             else {
@@ -2406,7 +2563,7 @@ impl SimpleComponent for Window {
                                     "incremental history sync failed"
                                 ),
                             }
-                        });
+                        }));
                         return;
                     }
                 }
@@ -2432,7 +2589,7 @@ impl SimpleComponent for Window {
                 });
             }
             WindowInput::ViewNeedsResync { generation } => {
-                if generation == self.generation && self.page_index == 0 {
+                if generation == self.generation {
                     self.load_page(&sender, true);
                 }
             }
@@ -2458,9 +2615,7 @@ impl SimpleComponent for Window {
                     // open conversation. The cache itself has already been updated.
                     if generation == self.generation && self.open_thread.is_none() {
                         self.learn(&std::mem::take(&mut page.seen));
-                        page.start = 0;
-                        self.next_token = page.next_page_token.clone();
-                        self.inbox.emit(InboxInput::ShowPage(page));
+                        self.inbox.emit(InboxInput::RefreshPage(page));
                     }
                 }
                 IncrementalOutcome::NeedsFullResync => {
@@ -2480,8 +2635,8 @@ impl SimpleComponent for Window {
                 if changed {
                     self.load_labels(&sender);
                     self.check_notifications(&sender);
-                    // Never yank the list away from someone reading page 3 or a conversation.
-                    if self.page_index == 0 && self.open_thread.is_none() {
+                    // Never yank the list away from someone reading a conversation.
+                    if self.open_thread.is_none() {
                         self.load_page(&sender, true);
                     }
                 }
@@ -2514,6 +2669,11 @@ impl SimpleComponent for Window {
                     self.persist();
                     self.inbox
                         .emit(InboxInput::SetCategories(self.config.inbox.tabs()));
+                }
+                SettingsOutput::PollInterval(seconds) => {
+                    // Read when the poller starts, so this applies after a restart.
+                    self.config.sync.poll_interval_seconds = seconds.clamp(15, 3600);
+                    self.persist();
                 }
                 SettingsOutput::CacheSize(count) => {
                     self.config.sync.max_cached_messages = count.clamp(5, 500);
@@ -2635,7 +2795,7 @@ impl SimpleComponent for Window {
                 }
                 if !woken.is_empty() {
                     self.load_labels(&sender);
-                    if self.page_index == 0 && self.open_thread.is_none() {
+                    if self.open_thread.is_none() {
                         self.load_page(&sender, true);
                     }
                     if self.root.is_active() {

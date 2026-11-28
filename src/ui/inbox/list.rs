@@ -1,6 +1,12 @@
-//! Inbox component: toolbar (select-all, refresh / bulk actions, pagination), category
+//! Inbox component: toolbar (select-all, refresh / bulk actions, loaded count), category
 //! tabs and a virtualised list with loading, empty and error states.
 //!
+//! * **Infinite scroll.** There are no pages. While the viewport is within
+//!   [`LOOKAHEAD_VIEWPORTS`] screens of the end of the list, the component asks its owner for
+//!   more ([`InboxOutput::LoadMore`]); each batch that arrives pushes the end further away,
+//!   so requests keep coming exactly as long as the person keeps scrolling and stop by
+//!   themselves once enough is loaded ahead. Which batch to fetch, and cancelling it when the
+//!   person goes elsewhere, is the owner's job (`window.rs`).
 //! * The list uses a `SingleSelection`; the selected row is the keyboard **cursor**
 //!   (`j`/`k`/`o`). Checkbox selection is separate and survives scrolling.
 //! * Actions apply **optimistically**: `Apply` / `ApplyLabels` change or remove rows at once;
@@ -12,6 +18,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
+use relm4::gtk::glib;
 use relm4::gtk::prelude::*;
 use relm4::prelude::*;
 use relm4::typed_view::list::TypedListView;
@@ -20,9 +27,25 @@ use relm4::{adw, gtk, Sender};
 use super::row::ThreadRow;
 use crate::models::action::ThreadAction;
 use crate::models::label::{check_state, Category, CheckState, Label, LabelEdit, LabelId};
-use crate::models::thread::{ThreadId, ThreadPage};
+use crate::models::thread::{loaded_label, merge_refreshed, same_row, ThreadId, ThreadPage, ThreadSummary};
 use crate::ui::icons::Icon;
 use crate::ui::{action_icon, icon_button, label_picker, snooze};
+
+/// How far ahead of the viewport's bottom edge the list should already be loaded, in
+/// viewport heights, and the floor for tiny viewports (pixels).
+const LOOKAHEAD_VIEWPORTS: f64 = 1.5;
+const MIN_LOOKAHEAD_PX: f64 = 320.0;
+
+/// Whether the viewport is close enough to the end of the list that more should be loading.
+/// A list shorter than the viewport counts as "at the end" so a tall window fills itself.
+fn near_end(adjustment: &gtk::Adjustment) -> bool {
+    let page = adjustment.page_size();
+    if page <= 0.0 {
+        return false; // not laid out (hidden behind the spinner)
+    }
+    let remaining = adjustment.upper() - (adjustment.value() + page);
+    remaining < (page * LOOKAHEAD_VIEWPORTS).max(MIN_LOOKAHEAD_PX)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -56,6 +79,8 @@ pub enum InboxCommand {
     Action(ThreadAction),
     Snooze,
     Label,
+    /// Back to the newest conversations.
+    Top,
 }
 
 pub struct Inbox {
@@ -67,18 +92,40 @@ pub struct Inbox {
     labels: Vec<Label>,
     categories: Vec<Category>,
     active_category: Category,
+    scroller: gtk::ScrolledWindow,
     range: String,
     show_tabs: bool,
     view: View,
     error: String,
     selected_count: usize,
-    has_previous: bool,
-    has_next: bool,
+    /// Gmail has older conversations that are not loaded yet.
+    has_more: bool,
+    /// A batch was requested and has not arrived yet (drives the "Loading more" pill).
+    loading_more: bool,
+    /// Gmail's rough size of the result set, for the toolbar text.
+    estimate: u32,
+    /// The next page of rows belongs to a new view: start at the top instead of keeping the
+    /// scroll position.
+    expect_top: bool,
 }
 
 #[derive(Debug)]
 pub enum InboxInput {
+    /// First rows of a view (and its progressive updates while it loads): replaces the list.
     ShowPage(ThreadPage),
+    /// A background refresh of the newest rows: merged into the list so everything the person
+    /// has scrolled down to stays, and so does the scroll position.
+    RefreshPage(ThreadPage),
+    /// Older conversations from infinite scroll, added at the end.
+    AppendThreads {
+        threads: Vec<ThreadSummary>,
+        has_more: bool,
+        estimate: u32,
+    },
+    /// The requested batch will not arrive (declined, failed, cancelled).
+    SetLoadingMore(bool),
+    /// The viewport is near the end of the list (internal).
+    NearEnd,
     SetLoading,
     SetError(String),
     SetTabsVisible(bool),
@@ -134,8 +181,8 @@ pub enum InboxOutput {
         name: String,
         ids: Vec<ThreadId>,
     },
-    NextPage,
-    PreviousPage,
+    /// Near the end of the list: fetch the next batch of older conversations.
+    LoadMore,
 }
 
 pub struct InboxWidgets {
@@ -146,8 +193,7 @@ pub struct InboxWidgets {
     bulk: gtk::Box,
     selected_label: gtk::Label,
     range: gtk::Label,
-    previous: gtk::Button,
-    next: gtk::Button,
+    more_pill: gtk::Box,
     tabs: gtk::Box,
     rendered_categories: Vec<Category>,
     stack: gtk::Stack,
@@ -157,6 +203,56 @@ pub struct InboxWidgets {
 impl Inbox {
     fn len(&self) -> u32 {
         self.list.len()
+    }
+
+    // ---- rows ----------------------------------------------------------------------------
+
+    fn rows(&self) -> Vec<ThreadSummary> {
+        (0..self.len())
+            .filter_map(|i| self.list.get(i))
+            .map(|item| {
+                let thread = item.borrow().thread.clone();
+                thread
+            })
+            .collect()
+    }
+
+    fn refresh_range(&mut self) {
+        self.range = loaded_label(self.len(), self.estimate);
+    }
+
+    /// Replaces every row. The checked rows and the keyboard cursor stay on the same
+    /// conversations; the scroll position is kept (after layout) unless `keep_scroll` is false.
+    fn rebuild(&mut self, threads: Vec<ThreadSummary>, keep_scroll: bool) {
+        let checked: HashSet<String> = self
+            .selected_ids()
+            .iter()
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        let cursor = self.cursor_id();
+        let adjustment = self.scroller.vadjustment();
+        let value = adjustment.value();
+
+        let input = self.input.clone();
+        self.list.clear();
+        self.list.extend_from_iter(threads.into_iter().map(|thread| {
+            let row = ThreadRow::new(thread, input.clone());
+            row.selected.set(checked.contains(row.thread.id.as_str()));
+            row
+        }));
+        if let Some(position) = cursor
+            .and_then(|id| self.positions_of(std::slice::from_ref(&id)).into_iter().next())
+        {
+            self.list.selection_model.set_selected(position);
+        }
+        self.recount();
+
+        if keep_scroll {
+            // The new rows have no size until the next layout pass.
+            glib::idle_add_local_once(move || adjustment.set_value(value));
+        } else {
+            adjustment.set_value(0.0);
+        }
     }
 
     // ---- cursor ------------------------------------------------------------------------
@@ -339,6 +435,17 @@ fn bulk_button(action: ThreadAction, tooltip: &str, input: &Sender<InboxInput>) 
     button
 }
 
+/// CSS class that gives each category tab the colour of its icon.
+fn category_class(category: Category) -> &'static str {
+    match category {
+        Category::Primary => "gm-tab-primary",
+        Category::Promotions => "gm-tab-promotions",
+        Category::Social => "gm-tab-social",
+        Category::Updates => "gm-tab-updates",
+        Category::Forums => "gm-tab-forums",
+    }
+}
+
 /// (Re)creates the category tabs. The active tab is set *before* the handlers are
 /// connected, so building them never reports a change.
 fn build_tabs(
@@ -362,6 +469,7 @@ fn build_tabs(
         tab.set_hexpand(true);
         tab.add_css_class("flat");
         tab.add_css_class("gm-tab");
+        tab.add_css_class(category_class(category));
         match &leader {
             Some(first) => tab.set_group(Some(first)),
             None => leader = Some(tab.clone()),
@@ -466,31 +574,12 @@ impl SimpleComponent for Inbox {
         range_label.set_hexpand(true);
         range_label.set_xalign(1.0);
 
-        let previous = icon_button(Icon::Previous, "Newer");
-        previous.set_sensitive(false);
-        {
-            let sender = sender.clone();
-            previous.connect_clicked(move |_| {
-                let _ = sender.output(InboxOutput::PreviousPage);
-            });
-        }
-        let next = icon_button(Icon::Next, "Older");
-        next.set_sensitive(false);
-        {
-            let sender = sender.clone();
-            next.connect_clicked(move |_| {
-                let _ = sender.output(InboxOutput::NextPage);
-            });
-        }
-
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         toolbar.add_css_class("gm-toolbar");
         toolbar.append(&select_all);
         toolbar.append(&refresh);
         toolbar.append(&bulk);
         toolbar.append(&range_label);
-        toolbar.append(&previous);
-        toolbar.append(&next);
 
         // --- Category tabs ---------------------------------------------------
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -515,6 +604,48 @@ impl SimpleComponent for Inbox {
             .hscrollbar_policy(gtk::PolicyType::Never)
             .child(&list.view)
             .build();
+
+        // Infinite scroll: report whenever the viewport is close to the end of the list.
+        let adjustment = scroller.vadjustment();
+        {
+            let input = input.clone();
+            adjustment.connect_value_changed(move |adj| {
+                if near_end(adj) {
+                    input.emit(InboxInput::NearEnd);
+                }
+            });
+        }
+        {
+            let input = input.clone();
+            adjustment.connect_upper_notify(move |adj| {
+                if near_end(adj) {
+                    input.emit(InboxInput::NearEnd);
+                }
+            });
+        }
+        {
+            let input = input.clone();
+            adjustment.connect_page_size_notify(move |adj| {
+                if near_end(adj) {
+                    input.emit(InboxInput::NearEnd);
+                }
+            });
+        }
+
+        let more_spinner = gtk::Spinner::new();
+        more_spinner.set_spinning(true);
+        let more_pill = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        more_pill.add_css_class("gm-more-pill");
+        more_pill.append(&more_spinner);
+        more_pill.append(&gtk::Label::new(Some("Loading more…")));
+        more_pill.set_halign(gtk::Align::Center);
+        more_pill.set_valign(gtk::Align::End);
+        more_pill.set_can_target(false); // never blocks clicks on the rows underneath
+        more_pill.set_visible(false);
+
+        let list_overlay = gtk::Overlay::new();
+        list_overlay.set_child(Some(&scroller));
+        list_overlay.add_overlay(&more_pill);
 
         // --- Non-list states -------------------------------------------------
         let loading = gtk::Spinner::builder()
@@ -552,7 +683,7 @@ impl SimpleComponent for Inbox {
         let stack = gtk::Stack::new();
         stack.set_vexpand(true);
         stack.add_named(&loading, Some(View::Loading.page_name()));
-        stack.add_named(&scroller, Some(View::List.page_name()));
+        stack.add_named(&list_overlay, Some(View::List.page_name()));
         stack.add_named(&empty, Some(View::Empty.page_name()));
         stack.add_named(&error_page, Some(View::Error.page_name()));
         stack.set_visible_child_name(View::Loading.page_name());
@@ -570,13 +701,16 @@ impl SimpleComponent for Inbox {
                 labels: Vec::new(),
                 categories: categories.clone(),
                 active_category: Category::Primary,
+                scroller: scroller.clone(),
                 range: String::new(),
                 show_tabs: true,
                 view: View::Loading,
                 error: String::new(),
                 selected_count: 0,
-                has_previous: false,
-                has_next: false,
+                has_more: false,
+                loading_more: false,
+                estimate: 0,
+                expect_top: true,
             },
             widgets: InboxWidgets {
                 select_all,
@@ -585,8 +719,7 @@ impl SimpleComponent for Inbox {
                 bulk,
                 selected_label,
                 range: range_label,
-                previous,
-                next,
+                more_pill,
                 tabs,
                 rendered_categories: categories,
                 stack,
@@ -598,32 +731,83 @@ impl SimpleComponent for Inbox {
     fn update(&mut self, message: Self::Input, sender: ComponentSender<Self>) {
         match message {
             InboxInput::ShowPage(page) => {
-                // Keep the user's selection across background refreshes.
-                let keep: HashSet<String> = self
-                    .selected_ids()
-                    .iter()
-                    .map(|id| id.as_str().to_owned())
-                    .collect();
-                self.range = page.range_label();
-                self.has_previous = page.start > 0;
-                self.has_next = page.next_page_token.is_some();
+                self.estimate = page.total_estimate;
+                self.has_more = page.next_page_token.is_some();
+                self.loading_more = false;
                 self.view = if page.threads.is_empty() {
                     View::Empty
                 } else {
                     View::List
                 };
-
-                let input = self.input.clone();
-                self.list.clear();
-                self.list
-                    .extend_from_iter(page.threads.into_iter().map(|thread| {
-                        let row = ThreadRow::new(thread, input.clone());
-                        row.selected.set(keep.contains(row.thread.id.as_str()));
-                        row
-                    }));
-                self.recount();
+                let keep_scroll = !std::mem::take(&mut self.expect_top);
+                self.rebuild(page.threads, keep_scroll);
+                self.refresh_range();
             }
-            InboxInput::SetLoading => self.view = View::Loading,
+            InboxInput::RefreshPage(page) => {
+                let old = self.rows();
+                let merged = merge_refreshed(page.threads, &old);
+                let unchanged = merged.len() == old.len()
+                    && merged.iter().zip(&old).all(|(a, b)| same_row(a, b));
+                if unchanged {
+                    return;
+                }
+                self.estimate = self.estimate.max(page.total_estimate);
+                self.view = if merged.is_empty() {
+                    View::Empty
+                } else {
+                    View::List
+                };
+                self.rebuild(merged, true);
+                self.refresh_range();
+            }
+            InboxInput::AppendThreads {
+                threads,
+                has_more,
+                estimate,
+            } => {
+                let existing: HashSet<String> = self
+                    .rows()
+                    .iter()
+                    .map(|t| t.id.as_str().to_owned())
+                    .collect();
+                let input = self.input.clone();
+                let fresh: Vec<ThreadSummary> = threads
+                    .into_iter()
+                    .filter(|t| !existing.contains(t.id.as_str()))
+                    .collect();
+                let added = fresh.len();
+                self.list
+                    .extend_from_iter(fresh.into_iter().map(|t| ThreadRow::new(t, input.clone())));
+                self.has_more = has_more;
+                self.loading_more = false;
+                if estimate > 0 {
+                    self.estimate = estimate;
+                }
+                self.refresh_range();
+                // A batch that added nothing (all duplicates) does not change the list's
+                // height, so nothing would trigger the next request: check explicitly.
+                if added == 0 && has_more && near_end(&self.scroller.vadjustment()) {
+                    self.input.emit(InboxInput::NearEnd);
+                }
+            }
+            InboxInput::SetLoadingMore(on) => self.loading_more = on,
+            InboxInput::NearEnd => {
+                if self.has_more && !self.loading_more && self.view == View::List {
+                    self.loading_more = true;
+                    let _ = sender.output(InboxOutput::LoadMore);
+                }
+            }
+            InboxInput::SetLoading => {
+                // A new view: drop the old rows now so none of them can leak into it.
+                self.view = View::Loading;
+                self.list.clear();
+                self.recount();
+                self.has_more = false;
+                self.loading_more = false;
+                self.estimate = 0;
+                self.range.clear();
+                self.expect_top = true;
+            }
             InboxInput::SetError(message) => {
                 self.error = message;
                 self.view = View::Error;
@@ -719,6 +903,12 @@ impl SimpleComponent for Inbox {
                     };
                     let _ = sender.output(InboxOutput::Action { ids, action });
                 }
+                InboxCommand::Top => {
+                    self.scroller.vadjustment().set_value(0.0);
+                    if self.len() > 0 {
+                        self.move_cursor(0);
+                    }
+                }
                 InboxCommand::Snooze => self.open_snooze_menu(),
                 InboxCommand::Label => self.open_label_menu(false, &sender),
             },
@@ -779,8 +969,7 @@ impl SimpleComponent for Inbox {
         }
 
         widgets.range.set_label(&self.range);
-        widgets.previous.set_sensitive(self.has_previous);
-        widgets.next.set_sensitive(self.has_next);
+        widgets.more_pill.set_visible(self.loading_more);
         widgets.tabs.set_visible(self.show_tabs);
         widgets.error_page.set_description(Some(&self.error));
         widgets.stack.set_visible_child_name(self.view.page_name());

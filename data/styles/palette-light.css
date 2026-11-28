@@ -1,0 +1,44 @@
+/* Gmail Native — light palette: neutral greys and whites (no blue cast), Gmail-red accent. */
+
+@define-color gm_red      #ea4335;
+@define-color gm_red_dark #c5221f;
+@define-color gm_yellow   #fbbc04;
+@define-color gm_green    #34a853;
+@define-color gm_blue     #4285f4;
+@define-color gm_grey     #9aa0a6;
+
+@define-color window_bg_color          #f4f4f4;
+@define-color window_fg_color          #1f1f1f;
+@define-color view_bg_color            #ffffff;
+@define-color view_fg_color            #1f1f1f;
+@define-color headerbar_bg_color       #f4f4f4;
+@define-color headerbar_fg_color       #1f1f1f;
+@define-color headerbar_border_color   #f4f4f4;
+@define-color headerbar_backdrop_color #f4f4f4;
+@define-color sidebar_bg_color          #f4f4f4;
+@define-color sidebar_fg_color          #1f1f1f;
+@define-color sidebar_backdrop_color    #f4f4f4;
+@define-color secondary_sidebar_bg_color #f4f4f4;
+@define-color card_bg_color            #ffffff;
+@define-color card_fg_color            #1f1f1f;
+@define-color dialog_bg_color          #ffffff;
+@define-color dialog_fg_color          #1f1f1f;
+@define-color popover_bg_color         #ffffff;
+@define-color popover_fg_color         #1f1f1f;
+
+@define-color accent_bg_color #d93025;
+@define-color accent_fg_color #ffffff;
+@define-color accent_color    #c5221f;
+
+@define-color destructive_bg_color #c5221f;
+@define-color destructive_fg_color #ffffff;
+@define-color destructive_color    #c5221f;
+@define-color success_bg_color     #1e8e3e;
+@define-color success_fg_color     #ffffff;
+@define-color success_color        #137333;
+@define-color warning_bg_color     #fbbc04;
+@define-color warning_fg_color     rgba(0, 0, 0, 0.8);
+@define-color warning_color        #b06000;
+@define-color error_bg_color       #c5221f;
+@define-color error_fg_color       #ffffff;
+@define-color error_color          #c5221f;

@@ -25,6 +25,14 @@ const DETAIL_CONCURRENCY: usize = 8;
 const THREAD_FIELDS: &str =
     "id,messages(id,labelIds,snippet,internalDate,sizeEstimate,payload(mimeType,headers,parts(filename)))";
 
+/// One `threads.list` answer: ids only, plus where the next page starts.
+#[derive(Debug, Clone, Default)]
+pub struct IdPage {
+    pub ids: Vec<String>,
+    pub next_page_token: Option<String>,
+    pub estimate: Option<u32>,
+}
+
 #[derive(Debug, Clone)]
 pub struct ThreadQuery {
     pub label_ids: Vec<String>,
@@ -97,6 +105,12 @@ impl GmailClient {
     /// `crate::sync`, which controls its own batching/caching of the `threads.get`
     /// calls instead of the bounded-concurrency-8 fan-out `list_thread_page` does below.
     pub async fn list_thread_ids(&self, query: &ThreadQuery) -> Result<Vec<String>> {
+        Ok(self.list_thread_id_page(query).await?.ids)
+    }
+
+    /// Like [`Self::list_thread_ids`], but also returns the token for the page after this one
+    /// and Gmail's size estimate, which infinite scrolling needs to keep going.
+    pub async fn list_thread_id_page(&self, query: &ThreadQuery) -> Result<IdPage> {
         let max = query.max_results.to_string();
         let mut params: Vec<(&str, &str)> = vec![
             ("maxResults", max.as_str()),
@@ -115,7 +129,11 @@ impl GmailClient {
             params.push(("pageToken", token.as_str()));
         }
         let list: ThreadList = self.get("/users/me/threads", &params).await?;
-        Ok(list.threads.into_iter().map(|thread| thread.id).collect())
+        Ok(IdPage {
+            ids: list.threads.into_iter().map(|thread| thread.id).collect(),
+            next_page_token: list.next_page_token,
+            estimate: list.result_size_estimate,
+        })
     }
 
     /// `threads.list` followed by bounded-concurrency `threads.get` for each row.

@@ -11,7 +11,8 @@ use relm4::prelude::*;
 use relm4::{adw, gtk};
 
 use crate::config::{
-    ColorSchemePref, Config, Density, ReadingPane, CACHE_SIZE_CHOICES, UNDO_DELAYS,
+    ColorSchemePref, Config, Density, ReadingPane, CACHE_SIZE_CHOICES, POLL_INTERVAL_CHOICES,
+    UNDO_DELAYS,
 };
 use crate::models::label::{validate_label_name, Category, Label, LabelId};
 use crate::models::notify::{NotifyContent, NotifyScope, NotifySettings};
@@ -41,6 +42,7 @@ pub enum SettingsOutput {
     Tab { category: Category, enabled: bool },
     UndoDelay(u32),
     CacheSize(u32),
+    PollInterval(u32),
     Notifications(NotifySettings),
     Background(bool),
     CreateLabel(String),
@@ -97,6 +99,16 @@ fn switch_row(
     row.set_active(active);
     row.connect_active_notify(move |row| on_change(row.is_active()));
     row
+}
+
+fn poll_label(seconds: u32) -> String {
+    match seconds {
+        s if s < 60 => format!("{s} seconds"),
+        60 => "1 minute".to_owned(),
+        s if s % 60 == 0 && s < 3600 => format!("{} minutes", s / 60),
+        3600 => "1 hour".to_owned(),
+        s => format!("{s} seconds"),
+    }
 }
 
 fn undo_label(seconds: u32) -> String {
@@ -248,6 +260,34 @@ impl SimpleComponent for SettingsWindow {
             },
         ));
         general.add(&cache);
+
+        let checking = adw::PreferencesGroup::new();
+        checking.set_title("New mail");
+        let current_poll = config.sync.poll_interval().as_secs() as u32;
+        let mut poll_values = POLL_INTERVAL_CHOICES.to_vec();
+        if !poll_values.contains(&current_poll) {
+            poll_values.push(current_poll);
+            poll_values.sort_unstable();
+        }
+        let poll_labels: Vec<String> = poll_values.iter().map(|s| poll_label(*s)).collect();
+        let poll_choices: Vec<(&str, u32)> = poll_labels
+            .iter()
+            .zip(poll_values.iter())
+            .map(|(label, s)| (label.as_str(), *s))
+            .collect();
+        checking.add(&combo_row(
+            "Check for new mail every",
+            Some("Shorter means faster arrival and more requests to Gmail. Takes effect after you restart the app."),
+            &poll_choices,
+            current_poll,
+            {
+                let sender = sender.clone();
+                move |seconds| {
+                    let _ = sender.output(SettingsOutput::PollInterval(seconds));
+                }
+            },
+        ));
+        general.add(&checking);
         root.add(&general);
 
         // ---- Notifications ----------------------------------------------------------------

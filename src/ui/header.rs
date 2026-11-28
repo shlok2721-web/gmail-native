@@ -75,8 +75,9 @@ impl SimpleComponent for Header {
 
         let brand = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         brand.add_css_class("gm-brand");
-        let logo = Icon::Inbox.image();
-        logo.set_pixel_size(22);
+        // The full-colour application icon (envelope), not a recolourable glyph.
+        let logo = gtk::Image::from_icon_name(crate::app::APP_ID);
+        logo.set_pixel_size(30);
         logo.add_css_class("gm-brand-logo");
         let name = gtk::Label::new(Some(APP_NAME));
         name.add_css_class("gm-brand-title");

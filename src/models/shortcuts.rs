@@ -91,13 +91,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
     s(
         "]",
         Command::NextPage,
-        "Older conversations (next page)",
+        "Load older conversations now",
         Navigation,
     ),
     s(
         "[",
         Command::PreviousPage,
-        "Newer conversations (previous page)",
+        "Jump to the newest conversations",
         Navigation,
     ),
     s("/", Command::Search, "Search mail", Navigation),
