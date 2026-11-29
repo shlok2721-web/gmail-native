@@ -8,7 +8,8 @@
 //! # Replacing an icon (the config-folder way)
 //!
 //! On start-up [`initialize_icon_placeholders`] fills `~/.config/gmail-native/icons/` with
-//! one empty shell per icon, named after the icon's Rust variant:
+//! one shell per icon, named after the icon's Rust variant. A shell holds the icon's current
+//! artwork as SVG text (the bundled pack, else the system theme's glyph, else a template):
 //!
 //! ```text
 //! ~/.config/gmail-native/icons/Inbox.png.inactive
@@ -16,10 +17,11 @@
 //! ~/.config/gmail-native/icons/Compose.png.inactive
 //! ```
 //!
-//! Save your own artwork as `Inbox.svg` (any colours, no renaming needed) or as
-//! `Inbox.png` (replace the shell's content with a real PNG, then drop `.inactive`) and
-//! restart the app. A shell is created only when *neither* `<Name>.svg` nor `<Name>.png`
-//! exists, and an existing file is never overwritten, so your work is safe across updates.
+//! To edit one, rename `Inbox.png.inactive` to `Inbox.svg` (any colours) and change it, or
+//! save a real PNG as `Inbox.png`, and restart the app. A shell is created only when
+//! *neither* `<Name>.svg` nor `<Name>.png` exists, and your own files are never overwritten
+//! (a shell that is still empty, from an older version, is filled in), so your work is safe
+//! across updates.
 //! A file that is not really an SVG/PNG is ignored and the built-in icon stays.
 //!
 //! Files are used as full-colour images (they are not recoloured by the theme), so a
@@ -32,10 +34,15 @@
 //! 1. `~/.config/gmail-native/icons` (`<IconName>.svg|png`, described above)
 //! 2. `$GMAIL_NATIVE_ICON_DIR`
 //! 3. `$XDG_DATA_HOME/gmail-native/icons` (default `~/.local/share/gmail-native/icons`)
-//! 4. `<source tree>/data/icons` (development)
-//! 5. `/usr/share/gmail-native/icons` (installed)
+//! 4. `<directory of the executable>/data/icons` and `<prefix>/share/gmail-native/icons`
+//!    (an unpacked release tarball, a `--prefix` install)
+//! 5. `<source tree>/data/icons` (development; the path of the machine that built the binary)
+//! 6. `/usr/share/gmail-native/icons` and `$XDG_DATA_DIRS/gmail-native/icons` (installed)
+//! 7. `$XDG_CACHE_HOME/gmail-native/bundled-icons`: the pack that is compiled into the
+//!    binary (`ui::bundled_icons`), unpacked at start-up. This is what makes a binary built
+//!    on another machine show its icons, including the application logo by the avatar.
 //!
-//! Directories 2-5 use *theme names*: `starred-symbolic.svg` is a symbolic icon that GTK
+//! Directories 2-7 use *theme names*: `starred-symbolic.svg` is a symbolic icon that GTK
 //! recolours to the theme's foreground; a full-colour icon (such as the bundled pack in
 //! `data/icons`) is saved *without* the `-symbolic` suffix (`starred.svg`) and the loader
 //! accepts that name for the same icon. An exact-name file wins over the plain one. A name
@@ -48,8 +55,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use relm4::gtk::prelude::*;
-use relm4::gtk::{self, gdk, gio};
+use relm4::gtk::{self, gdk, gio, glib};
 
+use super::bundled_icons;
 use crate::models::label::{Category, Label, LabelKind, SystemLabel};
 
 /// Ignore absurdly large override files instead of handing them to the SVG/PNG loaders.
@@ -399,22 +407,73 @@ fn lookup<'a>(files: &'a HashMap<String, PathBuf>, name: &str) -> Option<&'a Pat
         .map(PathBuf::as_path)
 }
 
+/// Where [`unpack_bundled_pack`] put the embedded icons (set once by [`install_icon_directory`]).
+static BUNDLED_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+
 /// Theme-name directories searched for overrides, highest priority first (see the module
 /// docs). The user's config folder is handled separately: it is keyed by [`Icon::stem`].
 fn icon_directories() -> Vec<PathBuf> {
-    let mut dirs = Vec::with_capacity(4);
+    let mut dirs = Vec::with_capacity(8);
     if let Some(dir) = std::env::var_os("GMAIL_NATIVE_ICON_DIR").filter(|v| !v.is_empty()) {
         dirs.push(PathBuf::from(dir));
     }
     if let Some(data) = user_data_dir() {
         dirs.push(data.join("gmail-native").join("icons"));
     }
+    // Next to the executable: an unpacked release tarball (`gmail-native` + `data/icons`) or
+    // a prefix install (`bin/gmail-native` + `share/gmail-native/icons`). A compile-time
+    // path below cannot be right for a binary that was built on another machine.
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    {
+        dirs.push(exe_dir.join("data").join("icons"));
+        if let Some(prefix) = exe_dir.parent() {
+            dirs.push(prefix.join("share").join("gmail-native").join("icons"));
+        }
+    }
     dirs.push(PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/data/icons"
     )));
     dirs.push(PathBuf::from("/usr/share/gmail-native/icons"));
+    if let Some(system) = std::env::var_os("XDG_DATA_DIRS") {
+        dirs.extend(
+            std::env::split_paths(&system)
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join("gmail-native").join("icons")),
+        );
+    }
+    // Last, so any real directory above wins: the pack compiled into the binary.
+    if let Some(Some(bundled)) = BUNDLED_DIR.get() {
+        dirs.push(bundled.clone());
+    }
     dirs
+}
+
+/// Writes the compiled-in pack (`ui::bundled_icons`) below `$XDG_CACHE_HOME/gmail-native`, laid
+/// out like an icon theme base directory, so GTK's icon theme (the application logo is looked
+/// up by name) and [`scan_directory`] can use it. Files that already have the right content
+/// are not touched. Returns `None` when the cache directory cannot be written.
+fn unpack_bundled_pack(base: &Path) -> Option<PathBuf> {
+    let dir = base.join("gmail-native").join("bundled-icons");
+    let app_dir = dir.join("hicolor").join("scalable").join("apps");
+    fs::create_dir_all(&app_dir).ok()?;
+    let write_if_changed = |path: PathBuf, text: &str| {
+        if fs::read_to_string(&path).ok().as_deref() != Some(text) {
+            if let Err(error) = fs::write(&path, text) {
+                tracing::debug!(%error, file = %path.display(), "could not unpack a bundled icon");
+            }
+        }
+    };
+    for (stem, text) in bundled_icons::ICONS {
+        write_if_changed(dir.join(format!("{stem}.svg")), *text);
+    }
+    write_if_changed(
+        app_dir.join(format!("{}.svg", bundled_icons::APP_ICON_NAME)),
+        bundled_icons::APP_ICON,
+    );
+    Some(dir)
 }
 
 /// `$XDG_DATA_HOME`, or `~/.local/share`. XDG requires the variable to be an absolute path.
@@ -507,8 +566,10 @@ fn scan_config_icons(dir: &Path) -> HashMap<String, PathBuf> {
         .collect()
 }
 
-/// Content of a freshly created `<IconName>.png.inactive` shell. Deliberately not an image.
-const PLACEHOLDER_TEXT: &[u8] =
+/// What shells contained before they held artwork: a text note, or nothing at all. A shell
+/// that still has exactly this content (or is empty) was never touched by the user, so it is
+/// safe to fill it with the icon.
+const LEGACY_PLACEHOLDER_TEXT: &[u8] =
     b"Placeholder. Save <IconName>.svg next to this file (colours are kept), or put a real PNG\n\
       here and rename it to <IconName>.png. Then restart the app.\n";
 
@@ -516,27 +577,35 @@ const ICONS_README: &str = "\
 Custom icons for Gmail Native
 =============================
 
-Every icon in the app has an empty placeholder in this folder, for example:
+Every icon in the app has a placeholder in this folder, for example:
 
     Inbox.png.inactive
     StarOn.png.inactive
 
-To replace an icon, save your own artwork next to its placeholder, using the same name:
+Each placeholder contains the icon's current artwork as SVG text. To change an icon, rename
+the placeholder and edit it:
+
+    Inbox.png.inactive  ->  Inbox.svg     (any colours)
+
+or save your own artwork next to it:
 
     Inbox.svg        (any colours; no renaming needed)
-    Inbox.png        (a real PNG; rename the .inactive file or add a new one)
+    Inbox.png        (a real PNG)
 
 Then restart the app. Placeholders are only created for icons that have no .svg/.png yet, and
-your files are never overwritten or deleted. Delete an .svg/.png to go back to the built-in
-icon. Files that are not valid images are ignored.
+your own files are never overwritten or deleted (a placeholder that is still empty, from an
+older version, is filled in). Delete an .svg/.png to go back to the built-in icon. Files that
+are not valid images are ignored.
 ";
 
-/// The built-in SVG artwork of `icon`, read from the bundled/packaged icon directories
-/// (`data/icons`, `/usr/share/gmail-native/icons`, ...). `None` when no directory has one.
+/// The built-in SVG artwork of `icon`: first from the icon directories on disk (`data/icons`,
+/// `/usr/share/gmail-native/icons`, ...), then from the pack compiled into the binary, so the
+/// answer does not depend on where the program was built or installed. `None` for the few
+/// icons that have no bundled artwork (they use the system theme).
 fn builtin_svg(icon: Icon) -> Option<String> {
     let name = icon.name();
     let plain = name.strip_suffix("-symbolic").unwrap_or(name);
-    icon_directories().iter().find_map(|dir| {
+    let on_disk = icon_directories().iter().find_map(|dir| {
         [name, plain].iter().find_map(|stem| {
             let path = dir.join(format!("{stem}.svg"));
             let meta = fs::metadata(&path).ok()?;
@@ -545,15 +614,76 @@ fn builtin_svg(icon: Icon) -> Option<String> {
             }
             fs::read_to_string(path).ok().filter(|text| text.contains("<svg"))
         })
+    });
+    on_disk.or_else(|| {
+        [name, plain]
+            .iter()
+            .find_map(|stem| bundled_icons::svg(stem))
+            .map(str::to_owned)
     })
+}
+
+/// An editable starting point for an icon that has no artwork anywhere (not bundled, not in
+/// the theme): a valid SVG, so renaming the shell to `<IconName>.svg` works.
+fn template_svg(icon: Icon) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!-- {stem}: replace this square with your artwork, rename this file to {stem}.svg and\n\
+              restart the app. The app currently shows the system theme icon \"{name}\". -->\n\
+         <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\">\n\
+         \x20 <rect x=\"2\" y=\"2\" width=\"12\" height=\"12\" rx=\"2\" fill=\"none\" stroke=\"#5f6368\" stroke-width=\"1.5\"/>\n\
+         </svg>\n",
+        stem = icon.stem(),
+        name = icon.name(),
+    )
+}
+
+/// The glyph the system icon theme (Adwaita) draws for `icon`, as SVG text. Needs an
+/// initialised GTK, so it is only called from [`install_icon_directory`].
+fn theme_svg(icon: Icon) -> Option<String> {
+    let display = gdk::Display::default()?;
+    let theme = gtk::IconTheme::for_display(&display);
+    std::iter::once(icon.name())
+        .chain(icon.fallback())
+        .filter(|candidate| theme.has_icon(candidate))
+        .find_map(|candidate| {
+            let paintable = theme.lookup_icon(
+                candidate,
+                &[],
+                64,
+                1,
+                gtk::TextDirection::None,
+                gtk::IconLookupFlags::empty(),
+            );
+            let (bytes, _) = paintable
+                .file()?
+                .load_contents(gio::Cancellable::NONE)
+                .ok()?;
+            let text = String::from_utf8(bytes.to_vec()).ok()?;
+            (text.len() as u64 <= MAX_OVERRIDE_BYTES && text.contains("<svg")).then_some(text)
+        })
+}
+
+/// True for a shell that holds nothing the user wrote: empty, or the old text note.
+fn is_untouched_shell(path: &Path) -> bool {
+    fs::read(path).is_ok_and(|content| content.is_empty() || content == LEGACY_PLACEHOLDER_TEXT)
 }
 
 /// Create a missing `<IconName>.png.inactive` shell for every icon that has neither an `.svg`
 /// nor a `.png` in `directory`. Existing shells and real files are never touched, so start-up
-/// does not rewrite the user's configuration. A new shell holds the icon's built-in SVG when
-/// one is available (rename it to `<IconName>.svg` to edit it), else a short text note.
-/// Returns how many shells were created.
+/// does not rewrite the user's configuration, with one exception: a shell that is still empty
+/// (or holds the old text note) from an earlier version is filled in. A shell holds the icon's
+/// built-in SVG (rename it to `<IconName>.svg` to edit it), else a small template. Returns
+/// how many shells were created or filled in. [`install_icon_directory`] additionally uses the
+/// system theme's glyph for icons that have no bundled artwork.
 pub fn initialize_icon_placeholders(directory: &Path) -> io::Result<usize> {
+    initialize_icon_placeholders_with(directory, |_| None)
+}
+
+fn initialize_icon_placeholders_with(
+    directory: &Path,
+    theme: impl Fn(Icon) -> Option<String>,
+) -> io::Result<usize> {
     fs::create_dir_all(directory)?;
     let readme = directory.join("README.txt");
     if !readme.exists() {
@@ -569,15 +699,27 @@ pub fn initialize_icon_placeholders(directory: &Path) -> io::Result<usize> {
             continue;
         }
         let inactive = directory.join(format!("{stem}.png.inactive"));
-        let content = builtin_svg(*icon);
-        let content = content.as_deref().map_or(PLACEHOLDER_TEXT, str::as_bytes);
+        let exists = inactive.exists();
+        if exists && !is_untouched_shell(&inactive) {
+            continue; // already has artwork or the user's own notes: leave it alone
+        }
+        let content = builtin_svg(*icon)
+            .or_else(|| theme(*icon))
+            .unwrap_or_else(|| template_svg(*icon));
+        if exists {
+            // An empty shell from an earlier version: nothing of the user's is lost.
+            if fs::write(&inactive, content).is_ok() {
+                created += 1;
+            }
+            continue;
+        }
         match OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&inactive)
         {
             Ok(mut file) => {
-                if let Err(error) = file.write_all(content) {
+                if let Err(error) = file.write_all(content.as_bytes()) {
                     let _ = fs::remove_file(&inactive);
                     return Err(error);
                 }
@@ -595,7 +737,9 @@ pub fn initialize_icon_placeholders(directory: &Path) -> io::Result<usize> {
 /// GTK is initialised and before the first window is built; later calls are ignored.
 pub fn install_icon_directory() {
     let config_dir = crate::config::Config::icons_dir();
-    match initialize_icon_placeholders(&config_dir) {
+    // Unpack the compiled-in pack first: the placeholders and the search paths below use it.
+    let _ = BUNDLED_DIR.set(unpack_bundled_pack(&glib::user_cache_dir()));
+    match initialize_icon_placeholders_with(&config_dir, theme_svg) {
         Ok(0) => {}
         Ok(created) => {
             tracing::info!(created, dir = %config_dir.display(), "icon placeholders created")
@@ -725,6 +869,62 @@ mod tests {
         // No shell comes back for an icon that now has a real file.
         assert!(!dir.join("Compose.png.inactive").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shells_contain_the_icon_artwork_not_nothing() {
+        let dir = scratch_dir("artwork");
+        initialize_icon_placeholders(&dir).unwrap();
+        for icon in Icon::ALL {
+            let text = fs::read_to_string(dir.join(format!("{}.png.inactive", icon.stem()))).unwrap();
+            assert!(text.contains("<svg"), "{:?} shell is not an SVG", icon);
+        }
+        // The icon from the report: it must hold the bundled glyph, not nothing.
+        let warning = fs::read_to_string(dir.join("Warning.png.inactive")).unwrap();
+        assert!(warning.contains("<svg") && warning.len() > 100);
+        // An icon without bundled artwork gets the editable template.
+        let error = fs::read_to_string(dir.join("Error.png.inactive")).unwrap();
+        assert!(error.contains("Error.svg"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_and_legacy_shells_are_filled_but_user_edits_are_kept() {
+        let dir = scratch_dir("refill");
+        fs::write(dir.join("Warning.png.inactive"), b"").unwrap();
+        fs::write(dir.join("Inbox.png.inactive"), LEGACY_PLACEHOLDER_TEXT).unwrap();
+        fs::write(dir.join("Compose.png.inactive"), b"my own notes").unwrap();
+        let touched = initialize_icon_placeholders(&dir).unwrap();
+        assert_eq!(touched, Icon::ALL.len() - 1);
+        for name in ["Warning", "Inbox"] {
+            let text = fs::read_to_string(dir.join(format!("{name}.png.inactive"))).unwrap();
+            assert!(text.contains("<svg"), "{name} was not filled in");
+        }
+        assert_eq!(
+            fs::read(dir.join("Compose.png.inactive")).unwrap(),
+            b"my own notes"
+        );
+        assert_eq!(initialize_icon_placeholders(&dir).unwrap(), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_embedded_pack_is_unpacked_for_gtk() {
+        let base = scratch_dir("unpack");
+        let dir = unpack_bundled_pack(&base).unwrap();
+        assert!(dir.join("dialog-warning.svg").is_file());
+        assert!(dir
+            .join("hicolor/scalable/apps")
+            .join(format!("{}.svg", bundled_icons::APP_ICON_NAME))
+            .is_file());
+        // Unpacking again leaves matching files alone and repairs a damaged one.
+        fs::write(dir.join("alarm.svg"), b"broken").unwrap();
+        unpack_bundled_pack(&base).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("alarm.svg")).ok().as_deref(),
+            bundled_icons::svg("alarm")
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

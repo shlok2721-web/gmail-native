@@ -1,5 +1,6 @@
 //! Native GTK4 / libadwaita user interface (no web view anywhere).
 
+pub mod bundled_icons;
 pub mod compose;
 pub mod conversation;
 pub mod header;

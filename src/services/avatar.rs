@@ -48,8 +48,9 @@ pub fn make_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
 /// younger than a week, otherwise the account's current photo is downloaded, shrunk and
 /// stored over the old one. Returns whether a new thumbnail was stored.
 ///
-/// Every failure (no scope granted, offline, not an image) just returns `false`: the
-/// person sees initials instead of a photo, which is a fine fallback.
+/// Every failure (no scope granted, offline, not an image) returns `false` and is logged
+/// (`RUST_LOG=gmail_native=info`): the person sees initials instead of a photo, which is a fine
+/// fallback, but the reason must not stay invisible.
 pub async fn refresh(client: &GmailClient, email: &str) -> bool {
     let key = email.to_owned();
     let stored = tokio::task::spawn_blocking(move || profiles::avatar(&key))
@@ -62,18 +63,50 @@ pub async fn refresh(client: &GmailClient, email: &str) -> bool {
         }
     }
 
-    let Ok(Some(url)) = client.profile_picture_url().await else {
-        return false;
+    let url = match client.profile_picture_url().await {
+        Ok(Some(url)) => url,
+        Ok(None) => {
+            tracing::info!("profile photo: the account has no picture (initials are shown)");
+            return false;
+        }
+        Err(error) => {
+            // 401/403 here means the saved sign-in was granted before the photo scope existed,
+            // or the "profile" box was unticked on Google's consent page. Signing out and in
+            // again asks for it.
+            tracing::warn!(
+                %error,
+                "profile photo: could not read the picture address; sign out and in again to grant the profile permission"
+            );
+            return false;
+        }
     };
-    let Ok(bytes) = client.download_picture(&url).await else {
-        return false;
+    let bytes = match client.download_picture(&url).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(%error, "profile photo: download failed");
+            return false;
+        }
     };
     let key = email.to_owned();
-    tokio::task::spawn_blocking(move || {
-        make_thumbnail(&bytes).is_some_and(|png| profiles::save_avatar(&key, &png).is_ok())
+    let stored = tokio::task::spawn_blocking(move || match make_thumbnail(&bytes) {
+        None => {
+            tracing::warn!("profile photo: the download is not an image this system can decode");
+            false
+        }
+        Some(png) => match profiles::save_avatar(&key, &png) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, "profile photo: could not store the thumbnail");
+                false
+            }
+        },
     })
     .await
-    .unwrap_or(false)
+    .unwrap_or(false);
+    if stored {
+        tracing::info!("profile photo stored");
+    }
+    stored
 }
 
 /// The stored thumbnails of `emails`, in the same order (`None` where there is none).
