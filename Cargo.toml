@@ -73,7 +73,8 @@ pulldown-cmark = { version = "0.13.6", default-features = false, features = ["ht
 # markup5ever_rcdom 0.40 on the same, so Cargo resolves ONE html5ever. (rcdom is published
 # as `X.Y.Z+unofficial`; the older `0.5.x-unofficial` releases are semver *pre-releases*
 # that `"0.5"` does not match, which is why the previous pin could not resolve.)
-ammonia = "4.2"
+# 4.2.4 fixed CSS URL-filter bypasses; keep the patched 4.2.5+ line.
+ammonia = "4.2.5"
 cssparser = "0.34"
 html5ever = "0.40"
 markup5ever_rcdom = "0.40"

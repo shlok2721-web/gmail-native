@@ -109,4 +109,52 @@ mod tests {
         let nodes = parse(&html);
         assert!(nodes.len() < MAX_NODES + 10);
     }
+    #[test]
+    fn projects_a_gmail_style_table_layout_after_sanitization() {
+        let raw = r#"<table role="presentation" width="640"><tr><td style="background:#172536;padding:30px 38px;color:#fff"><h1 style="color:#fff">A little room for wonder</h1><img src="https://images.example.org/hero.jpg" width="640" alt="Mountain lake"></td></tr></table>"#;
+        let safe = crate::mail::html::sanitize::sanitize(raw);
+        let nodes = parse(&safe);
+
+        fn has_email_background(nodes: &[Node]) -> bool {
+            nodes.iter().any(|node| match node {
+                Node::Element { tag, attrs, children } => {
+                    let has_background = tag == "td"
+                        && crate::mail::html::style::Computed::default()
+                            .child("td", attrs)
+                            .background
+                            .as_deref()
+                            == Some("#172536");
+                    has_background || has_email_background(children)
+                }
+                Node::Text(_) => false,
+            })
+        }
+        fn has_remote_image(nodes: &[Node]) -> bool {
+            nodes.iter().any(|node| match node {
+                Node::Element { tag, attrs, children } => {
+                    (tag == "img"
+                        && attrs.iter().any(|(name, value)| {
+                            name == "src" && value == "https://images.example.org/hero.jpg"
+                        }))
+                        || has_remote_image(children)
+                }
+                Node::Text(_) => false,
+            })
+        }
+
+        assert!(has_email_background(&nodes));
+        assert!(has_remote_image(&nodes));
+    }
+
+    #[test]
+    fn projects_remote_email_images_with_their_alt_text() {
+        let nodes = parse(
+            r#"<p>Before</p><img src="https://images.example.org/hero.jpg" width="640" alt="Mountain lake">"#,
+        );
+        assert!(nodes.iter().any(|node| matches!(node, Node::Element { tag, attrs, .. }
+            if tag == "img"
+                && attrs.iter().any(|(name, value)| name == "src" && value == "https://images.example.org/hero.jpg")
+                && attrs.iter().any(|(name, value)| name == "alt" && value == "Mountain lake")));
+    }
+
 }

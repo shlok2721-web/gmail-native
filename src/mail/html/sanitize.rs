@@ -93,10 +93,24 @@ pub fn sanitize(raw: &str) -> String {
     let style_properties: HashSet<&str> = [
         "color",
         "background-color",
+        // Email clients commonly use the solid-colour `background` shorthand on table
+        // cells. The renderer accepts it only when its entire value is a single colour.
+        "background",
+        "padding",
+        "padding-top",
+        "padding-right",
+        "padding-bottom",
+        "padding-left",
+        "margin",
+        "margin-top",
+        "margin-right",
+        "margin-bottom",
+        "margin-left",
         "font-weight",
         "font-style",
         "text-decoration",
         "font-size",
+        "font-family",
         "text-align",
     ]
     .into_iter()
@@ -213,4 +227,18 @@ mod tests {
         let input = "x".repeat(MAX_HTML_BYTES + 1);
         assert!(sanitize(&input).is_empty());
     }
+    #[test]
+    fn keeps_email_solid_background_shorthand_and_safe_remote_images() {
+        let safe = sanitize(
+            r#"<table width="640"><tr><td style="background:#172536;padding:30px 38px;color:#fff">
+               <h1 style="color:#fff">Title</h1>
+               <img src="https://images.example.org/hero.jpg" width="640" alt="Mountain lake">
+               </td></tr></table>"#,
+        );
+        assert!(safe.contains("background"));
+        assert!(safe.contains("padding"));
+        assert!(safe.contains("src=\"https://images.example.org/hero.jpg\""));
+        assert!(safe.contains("alt=\"Mountain lake\""));
+    }
+
 }

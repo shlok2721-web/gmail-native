@@ -19,10 +19,12 @@
 //!   incremental sync resumes from.
 //! * `threads.history_id` (v2) — per-conversation Gmail version number, so an unchanged
 //!   conversation that is already stored is never downloaded again.
+//! * Message bodies (v3) — invalidated once so cached HTML is re-fetched and sanitized
+//!   with the current email-renderer rules.
 
 use rusqlite::Connection;
 
-pub const CURRENT_VERSION: i32 = 2;
+pub const CURRENT_VERSION: i32 = 3;
 
 /// `MIGRATIONS[0]` takes a fresh (version 0) database to version 1, and so on.
 /// Each entry runs inside one transaction (see `db::migrate`).
@@ -122,6 +124,16 @@ pub const MIGRATIONS: &[&str] = &[
     ALTER TABLE threads ADD COLUMN history_id TEXT;
     ALTER TABLE threads ADD COLUMN has_attachment INTEGER NOT NULL DEFAULT 0;
     "#,
+    // v2 -> v3
+    //
+    // The HTML sanitizer and native renderer now preserve and render a larger, still
+    // tightly allow-listed set of email styles. Previously cached HTML has already had
+    // those declarations removed, so it cannot be repaired locally. Clear only cached
+    // message bodies; thread/message metadata, labels, attachments and sync cursors stay
+    // intact. Bodies are lazily fetched again when their messages are opened.
+    r#"
+    UPDATE messages SET body_text = NULL, body_html = NULL;
+    "#,
 ];
 
 /// Runs every migration between the database's current `user_version` and
@@ -147,4 +159,49 @@ pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
         tx.commit()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v2_to_v3_invalidates_only_cached_message_bodies() {
+        let mut conn = Connection::open_in_memory().expect("in-memory database");
+        conn.execute_batch(MIGRATIONS[0]).expect("create v1 schema");
+        conn.execute_batch(MIGRATIONS[1]).expect("upgrade to v2");
+        conn.pragma_update(None, "user_version", 2).expect("set v2");
+        conn.execute(
+            "INSERT INTO threads (id, last_message_at, cached_at) VALUES (?1, 1, 1)",
+            ["thread-1"],
+        )
+        .expect("insert thread");
+        conn.execute(
+            "INSERT INTO messages (id, thread_id, body_text, body_html, sent_at, cached_at)
+             VALUES (?1, ?2, ?3, ?4, 1, 1)",
+            rusqlite::params!["message-1", "thread-1", "plain body", "<p>old sanitized</p>"],
+        )
+        .expect("insert cached message");
+
+        migrate(&mut conn).expect("migrate to v3");
+
+        let version: i32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("read schema version");
+        let (body_text, body_html): (Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT body_text, body_html FROM messages WHERE id = 'message-1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("message remains");
+        let thread_count: i64 = conn
+            .query_row("SELECT count(*) FROM threads", [], |row| row.get(0))
+            .expect("thread remains");
+
+        assert_eq!(version, CURRENT_VERSION);
+        assert_eq!(body_text, None);
+        assert_eq!(body_html, None);
+        assert_eq!(thread_count, 1);
+    }
 }

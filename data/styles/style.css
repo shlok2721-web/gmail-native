@@ -535,16 +535,27 @@ paned .gm-conversation-title {
   border-spacing: 0;
 }
 .gm-html-body .gm-html-table-cell {
-  padding: 4px;
+  padding: 0;
 }
 .gm-html-body .gm-html-image {
   min-width: 1px;
   min-height: 1px;
 }
+.gm-html-body .gm-html-image-alt {
+  color: #263747;
+  background-color: alpha(#d6b779, 0.18);
+  font-size: 12px;
+  padding: 7px 9px;
+  border: 1px dashed alpha(#263747, 0.28);
+  border-radius: 5px;
+}
 .gm-html-body .gm-image-consent {
   padding: 8px 10px;
   border-radius: 6px;
   background: alpha(#1a56db, 0.08);
+}
+.gm-html-body .gm-image-consent button {
+  font-weight: 600;
 }
 
 /* ---------- Avatars: flat Gmail-style colours (no blue gradients) ----------------- */

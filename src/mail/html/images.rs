@@ -25,6 +25,7 @@ const MAX_CACHED_TEXTURES: usize = 64;
 struct Waiter {
     picture: gtk::Picture,
     placeholder: gtk::Label,
+    alt: String,
 }
 
 #[derive(Default)]
@@ -78,48 +79,95 @@ fn safe_remote_url(raw: &str) -> Option<String> {
     Some(url.into())
 }
 
-async fn fetch_remote_image(url: String) -> Option<Vec<u8>> {
-    let client = remote_client()?;
-    let mut response = client.get(url).send().await.ok()?;
+async fn fetch_remote_image(url: String) -> Result<Vec<u8>, String> {
+    let client = remote_client().ok_or_else(|| "HTTP client could not be created".to_owned())?;
+    let host = Url::parse(&url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "unknown host".to_owned());
+    let mut response = client
+        .get(&url)
+        // Prefer formats supported by the GTK image loaders. In particular, do not ask
+        // image CDNs to negotiate AVIF when the installed GTK loader may not support it.
+        .header(
+            reqwest::header::ACCEPT,
+            "image/jpeg,image/png;q=0.9,*/*;q=0.1",
+        )
+        .send()
+        .await
+        .map_err(|error| {
+            let reason = if error.is_timeout() {
+                "timed out"
+            } else if error.is_connect() {
+                "could not connect"
+            } else {
+                "failed"
+            };
+            // Do not include reqwest's formatted error: it may contain the complete URL
+            // and private query parameters supplied by the sender.
+            format!("request to {host} {reason}")
+        })?;
     if !response.status().is_success() {
-        return None;
+        return Err(format!("{host} returned HTTP {}", response.status()));
     }
     if response
         .content_length()
         .is_some_and(|length| length > MAX_REMOTE_IMAGE_BYTES as u64)
     {
-        return None;
+        return Err(format!("{host} image exceeds the 5 MB limit"));
     }
     let mime = response
         .headers()
-        .get(reqwest::header::CONTENT_TYPE)?
-        .to_str()
-        .ok()?
-        .split(';')
-        .next()?
-        .trim()
-        .to_ascii_lowercase();
-    if !matches!(
-        mime.as_str(),
-        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-    ) {
-        return None;
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or_default().trim().to_ascii_lowercase());
+    if let Some(mime) = mime.as_deref() {
+        // Some image hosts omit Content-Type or use application/octet-stream. Those cases
+        // are still safe to try because GdkTexture must successfully decode the bytes.
+        // Reject HTML/XML and SVG explicitly; only raster images are displayed.
+        if mime == "image/svg+xml"
+            || (!mime.is_empty()
+                && !mime.starts_with("image/")
+                && mime != "application/octet-stream")
+        {
+            return Err(format!("{host} returned unsupported content type {mime}"));
+        }
     }
 
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| format!("reading image from {host} failed"))?
+    {
         if bytes.len().saturating_add(chunk.len()) > MAX_REMOTE_IMAGE_BYTES {
-            return None;
+            return Err(format!("{host} image exceeds the 5 MB limit"));
         }
         bytes.extend_from_slice(&chunk);
     }
-    (!bytes.is_empty()).then_some(bytes)
+    if bytes.is_empty() {
+        return Err(format!("{host} returned an empty image"));
+    }
+    Ok(bytes)
 }
 
 fn set_picture(waiter: &Waiter, texture: &gdk::Texture) {
     waiter.picture.set_paintable(Some(texture));
     waiter.picture.set_visible(true);
     waiter.placeholder.set_visible(false);
+}
+
+fn set_placeholder_status(waiter: &Waiter, status: &str) {
+    let text = if waiter.alt.trim().is_empty() {
+        status.to_owned()
+    } else {
+        format!("{status}: {}", waiter.alt)
+    };
+    // Do not inherit an email's foreground colour here. A sender may specify white text
+    // over a dark section; the image placeholder is its own neutral surface and must stay
+    // readable even if the email background could not be applied.
+    waiter.placeholder.set_text(&text);
+    waiter.placeholder.set_visible(true);
 }
 
 fn cache_texture(state: &mut ImageState, key: &str, texture: &gdk::Texture) {
@@ -136,6 +184,7 @@ fn cache_texture(state: &mut ImageState, key: &str, texture: &gdk::Texture) {
 }
 
 fn load_or_queue(url: String, waiter: Waiter) {
+    set_placeholder_status(&waiter, "Loading image");
     let (cached, should_fetch, epoch) = STATE.with(|state| {
         let mut state = state.borrow_mut();
         if let Some(texture) = state.textures.get(&url).cloned() {
@@ -162,9 +211,23 @@ fn load_or_queue(url: String, waiter: Waiter) {
     // after the result is marshalled back to the GLib main context.
     let task = relm4::spawn(fetch_remote_image(url.clone()));
     glib::MainContext::default().spawn_local(async move {
-        let bytes = task.await.ok().flatten();
-        let texture =
-            bytes.and_then(|bytes| gdk::Texture::from_bytes(&glib::Bytes::from(&bytes[..])).ok());
+        let texture = match task.await {
+            Ok(Ok(bytes)) => match gdk::Texture::from_bytes(&glib::Bytes::from(&bytes[..])) {
+                Ok(texture) => Some(texture),
+                Err(error) => {
+                    tracing::debug!(%error, "remote image bytes could not be decoded by GTK");
+                    None
+                }
+            },
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "remote image could not be fetched");
+                None
+            }
+            Err(error) => {
+                tracing::debug!(%error, "remote image task failed");
+                None
+            }
+        };
         let waiters = STATE.with(|state| {
             let mut state = state.borrow_mut();
             // A previous session may still have a request in flight after forget_all().
@@ -183,6 +246,10 @@ fn load_or_queue(url: String, waiter: Waiter) {
         if let Some(texture) = texture.as_ref() {
             for waiter in &waiters {
                 set_picture(waiter, texture);
+            }
+        } else {
+            for waiter in &waiters {
+                set_placeholder_status(waiter, "Image could not be loaded");
             }
         }
     });
@@ -294,23 +361,29 @@ impl ImageLoader {
         picture.set_visible(false);
         picture.add_css_class("gm-html-image");
 
-        let placeholder = gtk::Label::new(Some(if alt.is_empty() { "Remote image" } else { alt }));
+        let allowed = message_allowed(&self.message_id);
+        let placeholder = gtk::Label::new(None);
         placeholder.set_xalign(0.0);
         placeholder.set_wrap(true);
-        placeholder.add_css_class("gm-message-meta");
+        placeholder.set_selectable(true);
+        placeholder.add_css_class("gm-html-image-alt");
 
         let wrapper = gtk::Box::new(gtk::Orientation::Vertical, 4);
         wrapper.set_halign(gtk::Align::Start);
+        wrapper.add_css_class("gm-html-image-wrap");
         wrapper.append(&placeholder);
         wrapper.append(&picture);
 
         let waiter = Waiter {
             picture,
             placeholder,
+            alt: alt.to_owned(),
         };
-        if message_allowed(&self.message_id) {
+        if allowed {
+            set_placeholder_status(&waiter, "Loading image");
             load_or_queue(url, waiter);
         } else {
+            set_placeholder_status(&waiter, "Remote image blocked for privacy");
             self.pending.push((url, waiter));
         }
         Some(wrapper.upcast())
@@ -325,6 +398,8 @@ impl ImageLoader {
         let pending = std::mem::take(&mut self.pending);
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         bar.add_css_class("gm-image-consent");
+        bar.set_margin_top(8);
+        bar.set_margin_bottom(8);
         let message = gtk::Label::new(Some("Remote images are blocked to protect your privacy."));
         message.set_xalign(0.0);
         message.set_hexpand(true);

@@ -8,6 +8,32 @@ use cssparser::{
     ParserInput, QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, Token,
 };
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Edges {
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    pub left: i32,
+}
+
+impl Edges {
+    fn from_css(values: &[i32]) -> Option<Self> {
+        let (top, right, bottom, left) = match values {
+            [all] => (*all, *all, *all, *all),
+            [vertical, horizontal] => (*vertical, *horizontal, *vertical, *horizontal),
+            [top, horizontal, bottom] => (*top, *horizontal, *bottom, *horizontal),
+            [top, right, bottom, left] => (*top, *right, *bottom, *left),
+            _ => return None,
+        };
+        Some(Self {
+            top,
+            right,
+            bottom,
+            left,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Computed {
     pub color: Option<String>,
@@ -21,6 +47,11 @@ pub struct Computed {
     pub size_mul: f32,
     pub align: Option<String>,
     pub mono: bool,
+    /// A small system-font allow-list keeps Pango markup safe and predictable.
+    pub font_family: Option<String>,
+    /// CSS box-model spacing, bounded before it reaches GTK widget allocation.
+    pub padding: Edges,
+    pub margin: Edges,
 }
 
 impl Computed {
@@ -32,6 +63,8 @@ impl Computed {
         };
         let mut next = self.clone();
         next.background = None;
+        next.padding = Edges::default();
+        next.margin = Edges::default();
         if next.size_mul == 0.0 {
             next.size_mul = 1.0;
         }
@@ -133,9 +166,25 @@ impl<'i> DeclarationParser<'i> for InlineStyleParser<'_> {
                 "color" => {
                     self.style.color = parse_color_value(input)?;
                 },
-                "background-color" => {
+                "background-color" | "background" => {
+                    // Deliberately support only a single solid colour. Gradients, URLs and
+                    // other shorthand layers are ignored rather than interpreted.
                     self.style.background = parse_color_value(input)?;
                 },
+                "padding" => {
+                    self.style.padding = parse_edges(input, false)?;
+                },
+                "margin" => {
+                    self.style.margin = parse_edges(input, true)?;
+                },
+                "padding-top" => self.style.padding.top = parse_edge(input, false)?,
+                "padding-right" => self.style.padding.right = parse_edge(input, false)?,
+                "padding-bottom" => self.style.padding.bottom = parse_edge(input, false)?,
+                "padding-left" => self.style.padding.left = parse_edge(input, false)?,
+                "margin-top" => self.style.margin.top = parse_edge(input, true)?,
+                "margin-right" => self.style.margin.right = parse_edge(input, true)?,
+                "margin-bottom" => self.style.margin.bottom = parse_edge(input, true)?,
+                "margin-left" => self.style.margin.left = parse_edge(input, true)?,
                 "font-weight" => {
                     let token = input.next()?.clone();
                     match token {
@@ -149,6 +198,31 @@ impl<'i> DeclarationParser<'i> for InlineStyleParser<'_> {
                             self.style.bold = value >= 600.0
                         }
                         _ => return Err(input.new_unexpected_token_error(token)),
+                    }
+                },
+                "font-family" => {
+                    let token = input.next()?.clone();
+                    let candidate = match token {
+                        Token::Ident(value) => value.to_string(),
+                        Token::QuotedString(value) => value.to_string(),
+                        _ => return Err(input.new_unexpected_token_error(token)),
+                    };
+                    let family = [
+                        ("georgia", "Georgia"),
+                        ("times new roman", "Times New Roman"),
+                        ("arial", "Arial"),
+                        ("helvetica", "Helvetica"),
+                        ("sans-serif", "Sans"),
+                        ("serif", "Serif"),
+                        ("monospace", "Monospace"),
+                    ]
+                    .iter()
+                    .find(|(name, _)| candidate.eq_ignore_ascii_case(name))
+                    .map(|(_, family)| (*family).to_owned());
+                    self.style.font_family = family;
+                    // Consume any fallbacks; only the first allow-listed family is used.
+                    while !input.is_exhausted() {
+                        let _ = input.next()?;
                     }
                 },
                 "font-style" => {
@@ -264,6 +338,39 @@ impl<'i> RuleBodyItemParser<'i, (), ()> for InlineStyleParser<'_> {
     fn parse_qualified(&self) -> bool {
         false
     }
+}
+
+fn parse_edge<'i, 't>(
+    input: &mut Parser<'i, 't>,
+    allow_negative: bool,
+) -> Result<i32, ParseError<'i, ()>> {
+    let token = input.next()?.clone();
+    let value = match token {
+        Token::Number { value, .. } if value == 0.0 => 0.0,
+        Token::Dimension { value, ref unit, .. } if value.is_finite() => {
+            if unit.eq_ignore_ascii_case("px") {
+                value
+            } else if unit.eq_ignore_ascii_case("pt") {
+                value * 1.333_333_4
+            } else {
+                return Err(input.new_unexpected_token_error(token));
+            }
+        }
+        _ => return Err(input.new_unexpected_token_error(token)),
+    };
+    let lower = if allow_negative { -32.0 } else { 0.0 };
+    Ok(value.round().clamp(lower, 64.0) as i32)
+}
+
+fn parse_edges<'i, 't>(
+    input: &mut Parser<'i, 't>,
+    allow_negative: bool,
+) -> Result<Edges, ParseError<'i, ()>> {
+    let mut values = Vec::with_capacity(4);
+    while !input.is_exhausted() && values.len() < 5 {
+        values.push(parse_edge(input, allow_negative)?);
+    }
+    Edges::from_css(&values).ok_or_else(|| input.new_custom_error(()))
 }
 
 fn apply_inline_style(style: &mut Computed, raw: &str, inherited_size: f32) {
@@ -443,14 +550,73 @@ mod tests {
     }
 
     #[test]
-    fn style_inheritance_resets_background_only() {
+    fn style_inheritance_resets_box_model_and_background_but_keeps_text_styles() {
         let parent = Computed {
             background: Some("#ffffff".to_owned()),
             color: Some("#222222".to_owned()),
+            padding: Edges {
+                top: 8,
+                right: 8,
+                bottom: 8,
+                left: 8,
+            },
+            margin: Edges {
+                top: 2,
+                right: 2,
+                bottom: 2,
+                left: 2,
+            },
             ..Computed::default()
         };
         let child = parent.child("span", &[]);
         assert_eq!(child.color.as_deref(), Some("#222222"));
         assert!(child.background.is_none());
+        assert_eq!(child.padding, Edges::default());
+        assert_eq!(child.margin, Edges::default());
     }
+    #[test]
+    fn parses_solid_background_shorthand_and_box_spacing() {
+        let mut style = Computed::default();
+        apply(
+            &mut style,
+            "background: #172536; padding: 30px 38px 18px; margin: 4px 8px; font-family: Georgia, serif",
+        );
+        assert_eq!(style.background.as_deref(), Some("#172536"));
+        assert_eq!(
+            style.padding,
+            Edges {
+                top: 30,
+                right: 38,
+                bottom: 18,
+                left: 38,
+            }
+        );
+        assert_eq!(
+            style.margin,
+            Edges {
+                top: 4,
+                right: 8,
+                bottom: 4,
+                left: 8,
+            }
+        );
+        assert_eq!(style.font_family.as_deref(), Some("Georgia"));
+    }
+
+    #[test]
+    fn rejects_background_images_and_bounds_spacing() {
+        let mut style = Computed::default();
+        apply(&mut style, "background: url(https://example.org/a.png); padding: 999px");
+        assert!(style.background.is_none());
+        assert_eq!(
+            style.padding,
+            Edges {
+                top: 64,
+                right: 64,
+                bottom: 64,
+                left: 64,
+            }
+        );
+    }
+
 }

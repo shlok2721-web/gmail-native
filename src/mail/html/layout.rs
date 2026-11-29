@@ -15,7 +15,7 @@ use crate::models::body::InlineImage;
 
 use super::images::{bounded_dimension, ImageLoader};
 use super::parse::Node;
-use super::style::Computed;
+use super::style::{Computed, Edges};
 
 const MAX_RENDERED_ELEMENTS: usize = 5_000;
 const MAX_TABLE_ROWS: usize = 100;
@@ -88,6 +88,36 @@ fn apply_background(widget: &impl IsA<gtk::Widget>, style: &Computed) {
     }
 }
 
+fn apply_widget_margins(widget: &impl IsA<gtk::Widget>, edges: Edges) {
+    widget.set_margin_top(edges.top);
+    widget.set_margin_end(edges.right);
+    widget.set_margin_bottom(edges.bottom);
+    widget.set_margin_start(edges.left);
+}
+
+/// A styled outer box paints the email background; the inner box supplies true inner
+/// spacing. GTK widget margins alone would sit outside the painted background.
+fn styled_container(style: &Computed, spacing: i32) -> (gtk::Box, gtk::Box) {
+    let outer = gtk::Box::new(gtk::Orientation::Vertical, spacing);
+    outer.set_hexpand(true);
+    apply_widget_margins(&outer, style.margin);
+    apply_background(&outer, style);
+
+    let inner = gtk::Box::new(gtk::Orientation::Vertical, spacing);
+    inner.set_hexpand(true);
+    apply_widget_margins(&inner, style.padding);
+    outer.append(&inner);
+    (outer, inner)
+}
+
+fn apply_horizontal_alignment(widget: &impl IsA<gtk::Widget>, align: Option<&str>) {
+    match align.unwrap_or("left") {
+        "center" => widget.set_halign(gtk::Align::Center),
+        "right" => widget.set_halign(gtk::Align::End),
+        _ => widget.set_halign(gtk::Align::Fill),
+    }
+}
+
 fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     attrs
         .iter()
@@ -126,7 +156,9 @@ fn pango_attrs(style: &Computed) -> Vec<String> {
     if style.strike {
         attrs.push("strikethrough=\"true\"".to_owned());
     }
-    if style.mono {
+    if let Some(family) = style.font_family.as_deref() {
+        attrs.push(format!("font_family=\"{family}\""));
+    } else if style.mono {
         attrs.push("font_family=\"monospace\"".to_owned());
     }
     if let Some(size) = style.pango_size() {
@@ -598,19 +630,23 @@ fn render_block(
     let style = inherited.child(tag, attrs);
     match tag {
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-            let block = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            render_flow(children, &block, &style, None, false, context);
-            block.set_margin_top(5);
-            block.set_margin_bottom(3);
-            apply_background(&block, &style);
+            let (block, content) = styled_container(&style, 0);
+            if style.margin.top == 0 {
+                block.set_margin_top(5);
+            }
+            if style.margin.bottom == 0 {
+                block.set_margin_bottom(3);
+            }
+            render_flow(children, &content, &style, None, false, context);
             parent.append(&block);
         }
         "blockquote" => {
-            let quote = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            let (quote, content) = styled_container(&style, 4);
             quote.add_css_class("gm-html-quote");
-            quote.set_margin_start(12);
-            render_flow(children, &quote, &style, None, false, context);
-            apply_background(&quote, &style);
+            if style.margin.left == 0 {
+                quote.set_margin_start(12);
+            }
+            render_flow(children, &content, &style, None, false, context);
             parent.append(&quote);
         }
         "ul" | "ol" => render_list(tag == "ol", children, parent, &style, context),
@@ -631,7 +667,7 @@ fn render_block(
             collect_preformatted(children, &style, &mut inline, context);
             inline.flush(parent, style.align.as_deref(), true);
         }
-        "table" => render_table(children, parent, &style, context),
+        "table" => render_table(attrs, children, parent, &style, context),
         "tr" => {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             render_flow(children, &row, &style, None, false, context);
@@ -639,12 +675,15 @@ fn render_block(
             parent.append(&row);
         }
         "p" | "div" | "center" => {
-            let block = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            block.set_margin_top(2);
-            block.set_margin_bottom(2);
-            render_flow(children, &block, &style, None, false, context);
-            apply_background(&block, &style);
-            if block.first_child().is_some() {
+            let (block, content) = styled_container(&style, 2);
+            if style.margin.top == 0 {
+                block.set_margin_top(2);
+            }
+            if style.margin.bottom == 0 {
+                block.set_margin_bottom(2);
+            }
+            render_flow(children, &content, &style, None, false, context);
+            if content.first_child().is_some() {
                 parent.append(&block);
             }
         }
@@ -772,6 +811,7 @@ fn next_available_column(
 }
 
 fn render_table(
+    attrs: &[(String, String)],
     children: &[Node],
     parent: &gtk::Box,
     style: &Computed,
@@ -784,12 +824,27 @@ fn render_table(
     }
     let row_count = rows.len();
     let mut occupied_until = vec![0usize; MAX_TABLE_COLUMNS];
+    let (table_container, table_content) = styled_container(style, 0);
     let grid = gtk::Grid::new();
-    grid.set_row_spacing(4);
-    grid.set_column_spacing(8);
+    // Email tables are structural layout, not GTK data grids: browser-like zero spacing
+    // avoids the artificial gutters/lines that otherwise split adjacent email cells.
+    grid.set_row_spacing(0);
+    grid.set_column_spacing(0);
     grid.set_hexpand(true);
     grid.add_css_class("gm-html-table");
-    apply_background(&grid, style);
+    let width_attr = attr(attrs, "width");
+    let table_width = bounded_dimension(width_attr);
+    if table_width > 0 {
+        grid.set_size_request(table_width, -1);
+    }
+    let percentage_width = width_attr.is_some_and(|width| width.trim().ends_with('%'));
+    let shrink_to_content = table_width > 0
+        || (!percentage_width && matches!(style.align.as_deref(), Some("center" | "right")));
+    table_container.set_hexpand(!shrink_to_content);
+    table_content.set_hexpand(!shrink_to_content);
+    grid.set_hexpand(!shrink_to_content);
+    apply_horizontal_alignment(&table_container, style.align.as_deref());
+    table_content.append(&grid);
     for (row_index, row) in rows.into_iter().enumerate() {
         let Node::Element {
             attrs: row_attrs,
@@ -840,9 +895,6 @@ fn render_table(
                 *occupied = row_end;
             }
 
-            let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            content.set_hexpand(true);
-            content.add_css_class("gm-html-table-cell");
             let mut cell_style = row_style.child(tag, attrs);
             if cell_style.background.is_none() {
                 cell_style.background = row_style.background.clone();
@@ -850,8 +902,20 @@ fn render_table(
             if tag == "th" {
                 cell_style.bold = true;
             }
+            let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            content.set_hexpand(true);
+            content.add_css_class("gm-html-table-cell");
+            apply_widget_margins(&content, cell_style.margin);
             apply_background(&content, &cell_style);
-            render_flow(children, &content, &cell_style, None, false, context);
+            let cell_width = bounded_dimension(attr(attrs, "width"));
+            if cell_width > 0 {
+                content.set_size_request(cell_width, -1);
+            }
+            let inner = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            inner.set_hexpand(true);
+            apply_widget_margins(&inner, cell_style.padding);
+            content.append(&inner);
+            render_flow(children, &inner, &cell_style, None, false, context);
             grid.attach(
                 &content,
                 column as i32,
@@ -862,7 +926,7 @@ fn render_table(
             column = column.saturating_add(colspan);
         }
     }
-    parent.append(&grid);
+    parent.append(&table_container);
 }
 
 /// Renders sanitized HTML into a selectable native widget tree. Invalid/empty HTML returns
@@ -890,7 +954,9 @@ pub fn render(html: &str, message_id: &str, inline_images: &[InlineImage]) -> Op
     );
     if let Some(consent) = context.image_loader.finish() {
         consent.add_css_class("gm-image-consent");
-        body.append(&consent);
+        // Keep the privacy action visible before a long newsletter rather than requiring
+        // the reader to scroll to the very bottom to approve remote images.
+        body.prepend(&consent);
     }
     body.first_child().map(|_| body.upcast())
 }
