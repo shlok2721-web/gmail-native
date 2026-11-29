@@ -35,17 +35,24 @@ fn key_of(email: &str) -> String {
 }
 
 fn open_at(path: &Path) -> Result<Connection> {
+    // This file is *not* encrypted and its keys are e-mail addresses (yours and, with sender
+    // photos on, your correspondents'), so it must not be readable by other local users.
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        crate::store::ensure_private_dir(dir);
     }
     let conn = Connection::open(path)?;
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS avatars (
+        "PRAGMA secure_delete = ON;
+         CREATE TABLE IF NOT EXISTS avatars (
              email    TEXT PRIMARY KEY,
              png      BLOB NOT NULL,
              saved_at INTEGER NOT NULL
          );",
     )?;
+    // SQLite creates the file on first write, so tighten it afterwards.
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        crate::store::restrict_file(Path::new(&format!("{}{suffix}", path.display())));
+    }
     Ok(conn)
 }
 
@@ -85,6 +92,25 @@ pub fn avatar(email: &str) -> Option<StoredAvatar> {
 /// Stores (or replaces) the thumbnail for `email`.
 pub fn save_avatar(email: &str, png: &[u8]) -> Result<()> {
     put_on(&open()?, email, png)
+}
+
+/// Removes every thumbnail whose address is not one of `keep` (the accounts still signed in).
+/// Called at sign-out so the photos looked up for correspondents of a signed-out account, and
+/// the addresses they are filed under, do not stay on disk.
+pub fn retain_only(keep: &[String]) {
+    let Ok(conn) = open() else { return };
+    let keep: Vec<String> = keep.iter().map(|email| key_of(email)).collect();
+    let Ok(mut stmt) = conn.prepare("SELECT email FROM avatars") else {
+        return;
+    };
+    let stored: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map(|rows| rows.filter_map(|r| r.ok()).collect())
+        .unwrap_or_default();
+    drop(stmt);
+    for email in stored.into_iter().filter(|email| !keep.contains(email)) {
+        let _ = conn.execute("DELETE FROM avatars WHERE email = ?1", params![email]);
+    }
 }
 
 /// Removes the thumbnail of `email` (sign-out of that account).

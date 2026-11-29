@@ -8,6 +8,7 @@
 //! (never held across an `.await`, since both sides of it only ever run inside a
 //! blocking task).
 
+pub mod budget;
 pub mod cache;
 pub mod key;
 pub mod profiles;
@@ -27,6 +28,8 @@ pub struct CacheDb {
     /// Size cap in bytes, `0` = unlimited. Shared by every clone of this handle, so a
     /// change in Settings reaches the sync tasks that are already running.
     limit_bytes: Arc<AtomicU64>,
+    /// Write-rate estimate and eviction calibration behind the size cap (see `db::budget`).
+    budget: Arc<Mutex<budget::Budget>>,
 }
 
 /// 32 raw bytes as the 64-hex-digit literal SQLCipher's `PRAGMA key = "x'…'"` form wants.
@@ -59,6 +62,7 @@ impl CacheDb {
                 }
             }
             let mut conn = Connection::open(&path)?;
+
             // Must be the very first statement on this connection: every later
             // statement would otherwise see (and fail against) an encrypted file it
             // cannot read, or silently create a new *unencrypted* database.
@@ -90,10 +94,24 @@ impl CacheDb {
             // cache that is always rebuildable from Gmail; still durable across a
             // normal app exit, just not against a power loss mid-write.
             conn.pragma_update(None, "synchronous", "NORMAL")?;
+            // Keep the write-ahead log from lingering at its high-water mark on disk, where it
+            // would count against the person's size limit without holding anything useful.
+            conn.pragma_update(None, "journal_size_limit", 4 * 1024 * 1024)?;
+            // Deleted rows (evicted bodies, signed-out data) must not linger in free pages.
+            conn.pragma_update(None, "secure_delete", true)?;
             schema::migrate(&mut conn)?;
+            // Encrypted, but there is no reason for other users to even see the files. Done
+            // now because SQLite only creates them on first write.
+            for suffix in ["", "-wal", "-shm"] {
+                crate::store::restrict_file(std::path::Path::new(&format!(
+                    "{}{suffix}",
+                    path.display()
+                )));
+            }
             Ok(Self {
                 inner: Arc::new(Mutex::new(conn)),
                 limit_bytes: Arc::new(AtomicU64::new(0)),
+                budget: Arc::new(Mutex::new(budget::Budget::new())),
             })
         })
         .await
@@ -113,6 +131,7 @@ impl CacheDb {
     {
         let inner = self.inner.clone();
         let limit = self.limit_bytes.clone();
+        let budget = self.budget.clone();
         tokio::task::spawn_blocking(move || {
             let conn = inner
                 .lock()
@@ -120,8 +139,15 @@ impl CacheDb {
             let result = work(&conn);
             let max_bytes = limit.load(Ordering::Relaxed);
             if max_bytes > 0 {
-                if let Err(error) = cache::enforce_size_limit(&conn, max_bytes) {
-                    tracing::debug!(%error, "could not enforce the cache size limit");
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0.0, |elapsed| elapsed.as_secs_f64());
+                if let Ok(mut budget) = budget.lock() {
+                    if let Err(error) =
+                        cache::enforce_size_limit(&conn, &mut budget, max_bytes, now)
+                    {
+                        tracing::debug!(%error, "could not enforce the cache size limit");
+                    }
                 }
             }
             result
@@ -130,8 +156,15 @@ impl CacheDb {
         .map_err(|error| AppError::Db(error.to_string()))?
     }
 
-    /// Sets the size cap in megabytes (`0` = unlimited) and enforces it right away.
+    /// Sets the size cap in megabytes (`0` = unlimited) and enforces it right away. A non-zero
+    /// cap below [`budget::MIN_LIMIT_MB`] is raised to it: a smaller one cannot be met by an
+    /// encrypted database that already needs a few hundred kilobytes for its schema.
     pub async fn apply_limit_mb(&self, megabytes: u32) {
+        let megabytes = if megabytes == 0 {
+            0
+        } else {
+            megabytes.max(budget::MIN_LIMIT_MB)
+        };
         self.limit_bytes
             .store(u64::from(megabytes) * 1024 * 1024, Ordering::Relaxed);
         // An empty job is enough: `run` enforces the cap after every job.

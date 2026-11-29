@@ -45,8 +45,20 @@ pub fn save_snoozes(path: &Path, store: &SnoozeStore) -> std::io::Result<()> {
     write_private(path, &json)
 }
 
+/// Creates `dir` (and parents) and makes it owner-only. Best effort: a file system without
+/// Unix permissions simply keeps what it has.
+pub fn ensure_private_dir(dir: &Path) {
+    let _ = fs::create_dir_all(dir);
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+}
+
+/// Makes an existing file owner-read/write only.
+pub fn restrict_file(path: &Path) {
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+}
+
 /// Atomic (temp file + rename) write with owner-only permissions.
-fn write_private(path: &Path, json: &str) -> std::io::Result<()> {
+pub fn write_private(path: &Path, json: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
         let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));

@@ -121,7 +121,18 @@ pub fn build_message_with_limit(
         }
     }
 
-    if draft.markdown {
+    if let Some(html) = draft.html.as_deref().filter(|h| !h.trim().is_empty()) {
+        // Sanitized once when pasted and again here, so nothing that reaches the wire depends
+        // on an earlier step having been run.
+        let html = crate::mail::html::sanitize::sanitize_outgoing(html);
+        builder = builder
+            .text_body(draft.body.clone())
+            .html_body(html)
+            .header(
+                "X-Gmail-Native-Html",
+                mail_builder::headers::text::Text::new("1"),
+            );
+    } else if draft.markdown {
         let html = markdown_to_html(&draft.body);
         builder = builder
             .text_body(draft.body.clone())
@@ -199,6 +210,7 @@ mod tests {
             }),
             markdown: false,
             lossy_html: false,
+            html: None,
         }
     }
 
@@ -347,5 +359,33 @@ mod tests {
         }
         let back = parse_draft(&raw, None).unwrap();
         assert_eq!(back.body.replace("\r\n", "\n").trim_end(), d.body);
+    }
+
+    #[test]
+    fn pasted_html_is_sent_as_a_sanitized_alternative_and_round_trips() {
+        let draft = Draft {
+            to: vec![addr("reader@example.org")],
+            subject: "Formatted".into(),
+            body: "A little room for wonder\n\nWhere the world slows down".into(),
+            html: Some(
+                "<div style=\"max-width:720px;font-family:Georgia\"><h2 style=\"color:#26332e\">Where the world slows down</h2>\
+                 <img src=\"https://img.example/a.jpg\" alt=\"waterfall\"><script>alert(1)</script></div>"
+                    .into(),
+            ),
+            ..Draft::default()
+        };
+        let raw = build_message(&draft, "html@example.com").unwrap();
+        let wire = String::from_utf8_lossy(&raw);
+        assert!(wire.contains("multipart/alternative"));
+        assert!(wire.contains("X-Gmail-Native-Html: 1"));
+        assert!(wire.contains("text/html") && wire.contains("text/plain"));
+        assert!(!wire.contains("alert(1)"), "scripts never reach the wire");
+
+        let back = parse_draft(&raw, None).expect("generated MIME parses");
+        assert!(!back.lossy_html && !back.markdown);
+        assert_eq!(back.body.trim(), draft.body.trim());
+        let html = back.html.expect("the formatted body comes back");
+        assert!(html.contains("max-width") && html.contains("https://img.example/a.jpg"));
+        assert!(!html.contains("script"));
     }
 }

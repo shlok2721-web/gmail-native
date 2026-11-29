@@ -331,6 +331,10 @@ pub struct Draft {
     /// The draft was written elsewhere with rich formatting; saving it here flattens it
     /// to plain text. Shown to the user as a banner.
     pub lossy_html: bool,
+    /// Formatted body pasted from a web page or typed as HTML source, already sanitized for
+    /// sending (see `mail::outgoing`). When set it is the HTML alternative of the message and
+    /// `body` is its plain-text twin; it takes precedence over `markdown`.
+    pub html: Option<String>,
 }
 
 impl fmt::Debug for Draft {
@@ -341,6 +345,7 @@ impl fmt::Debug for Draft {
                 &(self.to.len() + self.cc.len() + self.bcc.len()),
             )
             .field("body_chars", &self.body.chars().count())
+            .field("formatted", &self.html.is_some())
             .field("attachments", &self.attachments.len())
             .field("is_reply", &self.reply.is_some())
             .finish()
@@ -370,6 +375,7 @@ impl Draft {
             && self.body.trim() == baseline.body.trim()
             && self.attachments == baseline.attachments
             && self.markdown == baseline.markdown
+            && self.html == baseline.html
     }
 
     /// Header safety and address sanity; run before every save and send.

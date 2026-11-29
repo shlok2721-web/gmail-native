@@ -363,7 +363,24 @@ pub fn parse_draft(raw: &[u8], thread_id: Option<&str>) -> Option<Draft> {
         .value(HeaderName::Other("X-Gmail-Native-Markdown".into()))
         .and_then(|value| value.as_text())
         .is_some_and(|value| value.trim() == "1");
-    let (body, saw_html) = if markdown {
+    let formatted = message
+        .headers()
+        .value(HeaderName::Other("X-Gmail-Native-Html".into()))
+        .and_then(|value| value.as_text())
+        .is_some_and(|value| value.trim() == "1");
+    // A message this app wrote with a formatted body: keep both halves, so reopening the draft
+    // does not flatten it to plain text.
+    let html = formatted
+        .then(|| {
+            message
+                .html_body()
+                .find(|part| matches!(part.kind(), PartKind::Html))
+                .and_then(|part| part.text())
+                .map(|raw| crate::mail::html::sanitize::sanitize_outgoing(&raw))
+                .filter(|html| !html.trim().is_empty())
+        })
+        .flatten();
+    let (body, saw_html) = if markdown || html.is_some() {
         // Our generated multipart/alternative deliberately contains both a plain-text
         // Markdown part and a rendered HTML part. Reopening it must preserve the source.
         let plain = message
@@ -376,7 +393,8 @@ pub fn parse_draft(raw: &[u8], thread_id: Option<&str>) -> Option<Draft> {
     } else {
         extract_text(&message)
     };
-    let lossy_html = !markdown && (saw_html || (has_html_part(&message) && body.is_empty()));
+    let lossy_html =
+        !markdown && html.is_none() && (saw_html || (has_html_part(&message) && body.is_empty()));
 
     let attachments: Vec<Attachment> = message
         .attachments()
@@ -434,6 +452,7 @@ pub fn parse_draft(raw: &[u8], thread_id: Option<&str>) -> Option<Draft> {
         reply,
         markdown,
         lossy_html,
+        html,
     })
 }
 

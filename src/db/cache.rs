@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
+use super::budget::{self, Budget};
 use crate::errors::Result;
 use crate::models::body::AttachmentInfo;
 use crate::models::label::LabelId;
@@ -212,14 +213,39 @@ pub fn store_versions(conn: &Connection, versions: &[(String, String)]) -> Resul
 }
 
 // ---- size cap --------------------------------------------------------------------------
+//
+// The policy (when to evict, how much, in what order) is explained and unit-tested in
+// `db::budget`; this section is the SQL that carries it out.
+//
+// Eviction is staged from cheapest-to-restore to dearest, and a later stage only runs if the
+// earlier ones could not reach the target:
+//
+//   0. orphans   threads that belong to no cached list (leftovers of searches / aborted syncs)
+//   1. bodies    message bodies and attachment lists. By far the biggest rows. The list still
+//                shows instantly; opening the conversation fetches the body again.
+//   2. messages  per-message headers of old conversations (the list rows stay).
+//   3. views     the deepest list positions, and the history cursors of the lists they were in,
+//                so the next sync takes the full-resync path instead of patching a shrunken list.
+//
+// Rows that were written or opened in the last `RECENT_SECS` are never touched, and the
+// first `HOT_RANKS` positions of every list are taken only after everything else.
 
-/// Rows written within this many seconds are never evicted, so a write that pushes the
+/// Rows written or opened within this many seconds are never evicted, so a write that pushes the
 /// database over its cap cannot immediately delete what it just stored.
-const RECENT_SECS: i64 = 10;
-/// How many random conversations one eviction round removes.
-const EVICT_BATCH: i64 = 25;
-/// Upper bound on rounds per call, so a tiny cap can never turn into a long loop.
-const EVICT_ROUNDS: usize = 40;
+const RECENT_SECS: i64 = 120;
+/// Orphan threads are normally the first half of a sync that has not yet recorded its list, so
+/// they get a much longer grace period before they count as garbage.
+const ORPHAN_GRACE_SECS: i64 = 600;
+/// List positions (0 = newest) that make up the "first screen": evicted only as a last resort.
+const HOT_RANKS: i64 = 10;
+/// Candidate rows examined per round; bounds memory however large the cache is.
+const CANDIDATE_LIMIT: i64 = 4000;
+/// Rounds per stage. Each round re-measures the file, so the second is rarely needed.
+const MAX_ROUNDS: usize = 3;
+/// Rank given to a row that is in no list at all.
+const NO_RANK: i64 = 1_000_000;
+/// Rough payload of one list-membership row, for the last-resort stage.
+const MEMBERSHIP_ROW_BYTES: u64 = 600;
 
 /// Size of the database in bytes: page count times page size. With `auto_vacuum` on (see
 /// `CacheDb::open`) freed pages are given back to the file, so this is the real file size.
@@ -229,34 +255,258 @@ pub fn size_bytes(conn: &Connection) -> Result<u64> {
     Ok((pages.max(0) as u64).saturating_mul(page_size.max(0) as u64))
 }
 
-/// Keeps the database at or below `max_bytes` (`0` = no limit).
+/// Folds the write-ahead log into the file and hands every free page back to the file system.
+fn reclaim(conn: &Connection) -> Result<()> {
+    // `wal_checkpoint` answers with a row; in a non-WAL database it is a harmless no-op.
+    let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    // `incremental_vacuum` frees one page per step, so it has to be stepped to the end.
+    let mut vacuum = conn.prepare("PRAGMA incremental_vacuum")?;
+    let mut rows = vacuum.query([])?;
+    while rows.next()?.is_some() {}
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Bodies,
+    Messages,
+    Views,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Candidate {
+    key: String,
+    bytes: u64,
+    cached_at: i64,
+    rank: i64,
+}
+
+/// The candidates to delete, cheapest-to-lose first, until their payload covers `need`.
+/// Rows in the hot set are only reached after every other candidate.
+fn pick(mut candidates: Vec<Candidate>, now: i64, need: u64) -> Vec<Candidate> {
+    let density = |c: &Candidate| budget::keep_density((now - c.cached_at) as f64, c.rank, c.bytes);
+    candidates.sort_by(|a, b| {
+        (a.rank < HOT_RANKS)
+            .cmp(&(b.rank < HOT_RANKS))
+            .then(density(a).total_cmp(&density(b)))
+    });
+    let mut total = 0u64;
+    let mut chosen = Vec::new();
+    for candidate in candidates {
+        if total >= need {
+            break;
+        }
+        total = total.saturating_add(candidate.bytes);
+        chosen.push(candidate);
+    }
+    chosen
+}
+
+/// Runs one eviction round of `stage`, aiming to remove about `need` bytes of payload. Returns
+/// the payload actually removed (0 = nothing eligible was left).
+fn evict(conn: &Connection, stage: Stage, need: u64, now: i64) -> Result<u64> {
+    let protect_from = now - RECENT_SECS;
+    match stage {
+        Stage::Bodies => {
+            let mut stmt = conn.prepare(
+                "SELECT m.id,
+                        COALESCE(length(CAST(m.body_text AS BLOB)), 0)
+                          + COALESCE(length(CAST(m.body_html AS BLOB)), 0)
+                          + length(CAST(m.attachments_json AS BLOB)),
+                        m.cached_at,
+                        COALESCE((SELECT MIN(c.rank) FROM cached_threads c
+                                  WHERE c.thread_id = m.thread_id), ?2)
+                 FROM messages m
+                 WHERE (m.body_text IS NOT NULL OR m.body_html IS NOT NULL)
+                   AND m.cached_at < ?1
+                 ORDER BY m.cached_at ASC
+                 LIMIT ?3",
+            )?;
+            let found = read_candidates(&mut stmt, params![protect_from, NO_RANK, CANDIDATE_LIMIT])?;
+            drop(stmt);
+            apply(conn, pick(found, now, need), |conn, c| {
+                conn.execute(
+                    "UPDATE messages
+                     SET body_text = NULL, body_html = NULL, attachments_json = '[]'
+                     WHERE id = ?1",
+                    params![c.key],
+                )
+            })
+        }
+        Stage::Messages => {
+            let mut stmt = conn.prepare(
+                "SELECT m.thread_id,
+                        SUM(200 + length(CAST(m.subject AS BLOB)) + length(CAST(m.snippet AS BLOB))
+                            + length(m.to_json) + length(m.cc_json)),
+                        MAX(m.cached_at),
+                        COALESCE((SELECT MIN(c.rank) FROM cached_threads c
+                                  WHERE c.thread_id = m.thread_id), ?2)
+                 FROM messages m
+                 GROUP BY m.thread_id
+                 HAVING MAX(m.cached_at) < ?1
+                 ORDER BY MAX(m.cached_at) ASC
+                 LIMIT ?3",
+            )?;
+            let found = read_candidates(&mut stmt, params![protect_from, NO_RANK, CANDIDATE_LIMIT])?;
+            drop(stmt);
+            apply(conn, pick(found, now, need), |conn, c| {
+                conn.execute("DELETE FROM messages WHERE thread_id = ?1", params![c.key])
+            })
+        }
+        Stage::Views => {
+            // Last resort, for a cap far smaller than a cache this size needs. Trim the deepest
+            // list positions and forget the cursors of the lists, so the next sync is a full one.
+            let rows = (need / MEMBERSHIP_ROW_BYTES).clamp(1, 200) as i64;
+            conn.execute("BEGIN IMMEDIATE", [])?;
+            let outcome = (|| -> rusqlite::Result<usize> {
+                let removed = conn.execute(
+                    "DELETE FROM cached_threads WHERE rowid IN (
+                         SELECT rowid FROM cached_threads WHERE rank >= ?1
+                         ORDER BY rank DESC LIMIT ?2)",
+                    params![HOT_RANKS, rows],
+                )?;
+                if removed > 0 {
+                    conn.execute("DELETE FROM sync_state WHERE key LIKE 'view_history:%'", [])?;
+                    conn.execute(
+                        "DELETE FROM threads
+                         WHERE id NOT IN (SELECT thread_id FROM cached_threads)
+                           AND cached_at < ?1",
+                        params![protect_from],
+                    )?;
+                }
+                Ok(removed)
+            })();
+            match outcome {
+                Ok(removed) => {
+                    conn.execute("COMMIT", [])?;
+                    Ok(removed as u64 * MEMBERSHIP_ROW_BYTES)
+                }
+                Err(error) => {
+                    let _ = conn.execute("ROLLBACK", []);
+                    Err(error.into())
+                }
+            }
+        }
+    }
+}
+
+fn read_candidates(
+    stmt: &mut rusqlite::Statement<'_>,
+    parameters: impl rusqlite::Params,
+) -> Result<Vec<Candidate>> {
+    let rows = stmt.query_map(parameters, |row| {
+        Ok(Candidate {
+            key: row.get(0)?,
+            bytes: row.get::<_, i64>(1)?.max(0) as u64,
+            cached_at: row.get(2)?,
+            rank: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Applies `delete` to every chosen candidate inside one transaction; returns the payload removed.
+fn apply(
+    conn: &Connection,
+    chosen: Vec<Candidate>,
+    delete: impl Fn(&Connection, &Candidate) -> rusqlite::Result<usize>,
+) -> Result<u64> {
+    if chosen.is_empty() {
+        return Ok(0);
+    }
+    conn.execute("BEGIN IMMEDIATE", [])?;
+    let outcome = (|| -> rusqlite::Result<u64> {
+        let mut removed = 0u64;
+        for candidate in &chosen {
+            if delete(conn, candidate)? > 0 {
+                removed = removed.saturating_add(candidate.bytes);
+            }
+        }
+        Ok(removed)
+    })();
+    match outcome {
+        Ok(removed) => {
+            conn.execute("COMMIT", [])?;
+            Ok(removed)
+        }
+        Err(error) => {
+            let _ = conn.execute("ROLLBACK", []);
+            Err(error.into())
+        }
+    }
+}
+
+/// Deletes conversations that are in no cached list and are older than `ORPHAN_GRACE_SECS`.
+fn drop_orphans(conn: &Connection, now: i64) -> Result<()> {
+    conn.execute(
+        "DELETE FROM threads
+         WHERE id NOT IN (SELECT thread_id FROM cached_threads) AND cached_at < ?1",
+        params![now - ORPHAN_GRACE_SECS],
+    )?;
+    Ok(())
+}
+
+/// Keeps the database at or below `max_bytes` (`0` = no limit), with headroom.
 ///
-/// Deliberately crude: while the file is too big, delete a handful of *random*
-/// conversations that were not written in the last few seconds (their messages, bodies and
-/// list memberships go with them through the foreign keys), hand the freed pages back, and
-/// look again. There is no ranking and no arithmetic about how much to remove; the next
-/// time the person opens a view, whatever was dropped is simply fetched again.
-pub fn enforce_size_limit(conn: &Connection, max_bytes: u64) -> Result<()> {
+/// Nothing happens while the file is within the limit. Once it is over, the file is first
+/// compacted (free pages cost nothing to give back), then driven down to
+/// `budget.target(max_bytes)` — the limit minus a headroom predicted from the recent write
+/// rate (see `db::budget`) — so the following syncs have room and eviction does not fire again
+/// on the very next write. Each round re-measures the real file and teaches `budget` how many
+/// file bytes a payload byte is worth, so the amount removed converges instead of being guessed.
+pub fn enforce_size_limit(
+    conn: &Connection,
+    budget: &mut Budget,
+    max_bytes: u64,
+    now: f64,
+) -> Result<()> {
     if max_bytes == 0 {
         return Ok(());
     }
-    let protect_from = now_secs() - RECENT_SECS;
-    for _ in 0..EVICT_ROUNDS {
-        if size_bytes(conn)? <= max_bytes {
-            break;
+    let used = size_bytes(conn)?;
+    budget.observe(now, used);
+    if used <= max_bytes {
+        return Ok(());
+    }
+    reclaim(conn)?;
+    let mut used = size_bytes(conn)?;
+    if used <= max_bytes {
+        budget.after_eviction(now, used);
+        return Ok(());
+    }
+
+    let target = budget.target(max_bytes);
+    let now_secs = now as i64;
+    drop_orphans(conn, now_secs)?;
+    reclaim(conn)?;
+
+    'stages: for stage in [Stage::Bodies, Stage::Messages, Stage::Views] {
+        for _ in 0..MAX_ROUNDS {
+            used = size_bytes(conn)?;
+            if used <= target {
+                break 'stages;
+            }
+            let need = budget.payload_needed(used - target);
+            let removed = evict(conn, stage, need, now_secs)?;
+            if removed == 0 {
+                break; // nothing eligible left in this stage
+            }
+            reclaim(conn)?;
+            let after = size_bytes(conn)?;
+            budget.learn_overhead(used.saturating_sub(after), removed);
         }
-        let removed = conn.execute(
-            "DELETE FROM threads WHERE id IN (
-                 SELECT id FROM threads WHERE cached_at < ?1 ORDER BY RANDOM() LIMIT ?2)",
-            params![protect_from, EVICT_BATCH],
-        )?;
-        if removed == 0 {
-            break; // nothing old enough left to drop
-        }
-        // `incremental_vacuum` frees one page per step, so it has to be stepped to the end.
-        let mut vacuum = conn.prepare("PRAGMA incremental_vacuum")?;
-        let mut rows = vacuum.query([])?;
-        while rows.next()?.is_some() {}
+    }
+    budget.after_eviction(now, size_bytes(conn)?);
+    Ok(())
+}
+
+/// Marks messages as just used, so the eviction order is "least recently opened first" and not
+/// merely "least recently downloaded".
+pub fn touch_messages(conn: &Connection, ids: &[String]) -> Result<()> {
+    let now = now_secs();
+    let mut stmt = conn.prepare("UPDATE messages SET cached_at = ?2 WHERE id = ?1")?;
+    for id in ids {
+        stmt.execute(params![id, now])?;
     }
     Ok(())
 }
@@ -600,4 +850,137 @@ pub fn safe_search_cached(conn: &Connection, raw_query: &str, limit: u32) -> Vec
         tracing::debug!(%error, "local search query was not usable");
         Vec::new()
     })
+}
+
+#[cfg(test)]
+mod size_cap_tests {
+    use super::*;
+    use crate::db::schema;
+
+    const KB: usize = 1024;
+    const DAY: i64 = 24 * 3600;
+
+    /// 40 conversations in one list (rank = position), each with one 30 KB body, all opened
+    /// `age_days` ago, except the first `fresh` which were just written.
+    fn populated(fresh: usize) -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        // Must precede the first table, exactly like `CacheDb::open`.
+        conn.pragma_update(None, "auto_vacuum", 2).unwrap();
+        schema::migrate(&mut conn).unwrap();
+        let now = now_secs();
+        let body = "lorem ipsum dolor sit amet ".repeat(30 * KB / 27);
+        for i in 0..40usize {
+            let age = if i < fresh { 0 } else { (i as i64 + 1) * DAY };
+            conn.execute(
+                "INSERT INTO threads (id, last_message_at, cached_at, subject) VALUES (?1, 1, ?2, 's')",
+                params![format!("t{i}"), now - age],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO cached_threads (view_key, thread_id, rank) VALUES ('INBOX', ?1, ?2)",
+                params![format!("t{i}"), i as i64],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO messages (id, thread_id, body_text, body_html, sent_at, cached_at)
+                 VALUES (?1, ?2, ?3, ?3, 1, ?4)",
+                params![format!("m{i}"), format!("t{i}"), body, now - age],
+            )
+            .unwrap();
+        }
+        conn
+    }
+
+    fn bodies_left(conn: &Connection) -> Vec<i64> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT CAST(substr(id, 2) AS INTEGER) FROM messages
+                 WHERE body_text IS NOT NULL ORDER BY 1",
+            )
+            .unwrap();
+        stmt.query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn threads(conn: &Connection) -> i64 {
+        conn.query_row("SELECT count(*) FROM threads", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn under_the_limit_nothing_is_removed() {
+        let conn = populated(0);
+        let used = size_bytes(&conn).unwrap();
+        let mut budget = Budget::new();
+        enforce_size_limit(&conn, &mut budget, used + 1, now_secs() as f64).unwrap();
+        assert_eq!(bodies_left(&conn).len(), 40);
+    }
+
+    #[test]
+    fn over_the_limit_it_frees_down_to_the_headroom_target_and_keeps_the_list() {
+        let conn = populated(0);
+        let used = size_bytes(&conn).unwrap();
+        let limit = used * 6 / 10;
+        let mut budget = Budget::new();
+        enforce_size_limit(&conn, &mut budget, limit, now_secs() as f64).unwrap();
+
+        let after = size_bytes(&conn).unwrap();
+        let target = budget.target(limit);
+        assert!(after <= limit, "file {after} must be within the limit {limit}");
+        assert!(
+            after <= target + target / 10,
+            "file {after} should sit near the headroom target {target}, not just under {limit}"
+        );
+        // Not over-eviction either: no more than a round's overshoot below the target.
+        assert!(after >= target / 2, "evicted far more than needed: {after} vs {target}");
+        assert_eq!(threads(&conn), 40, "the list itself survives; only bodies go");
+        // The first screen was kept; the oldest, deepest rows went.
+        let left = bodies_left(&conn);
+        assert!(left.contains(&0) && left.contains(&9), "hot rows survive: {left:?}");
+        assert!(!left.contains(&39), "the oldest row goes first: {left:?}");
+        assert!(budget.overhead() > 0.5, "ratio was calibrated");
+    }
+
+    #[test]
+    fn rows_written_just_now_are_never_evicted() {
+        let conn = populated(40); // everything is fresh
+        let used = size_bytes(&conn).unwrap();
+        let mut budget = Budget::new();
+        enforce_size_limit(&conn, &mut budget, used / 4, now_secs() as f64).unwrap();
+        assert_eq!(bodies_left(&conn).len(), 40, "inside the grace period: untouched");
+    }
+
+    #[test]
+    fn an_evicted_body_reads_back_as_missing_so_it_is_fetched_again() {
+        let conn = populated(0);
+        let used = size_bytes(&conn).unwrap();
+        let mut budget = Budget::new();
+        enforce_size_limit(&conn, &mut budget, used / 2, now_secs() as f64).unwrap();
+        let body = cached_body(&conn, "m39").unwrap().expect("row still there");
+        assert!(body.text.is_none() && body.html.is_none());
+        // Search index stays consistent with the table (the FTS triggers ran).
+        let fts: i64 = conn
+            .query_row("SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'lorem'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(fts as usize, bodies_left(&conn).len());
+    }
+
+    #[test]
+    fn picking_prefers_old_deep_rows_and_leaves_the_hot_set_for_last() {
+        let now = 1_000_000_000;
+        let row = |key: &str, age_days: i64, rank: i64| Candidate {
+            key: key.to_owned(),
+            bytes: 1000,
+            cached_at: now - age_days * DAY,
+            rank,
+        };
+        let chosen = pick(
+            vec![row("hot-old", 90, 0), row("deep-old", 30, 300), row("deep-new", 1, 300), row("mid", 5, 25)],
+            now,
+            2500,
+        );
+        let keys: Vec<&str> = chosen.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(keys, ["deep-old", "mid", "deep-new"]);
+    }
 }

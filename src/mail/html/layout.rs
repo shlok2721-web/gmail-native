@@ -275,11 +275,16 @@ fn apply_alignment(label: &gtk::Label, align: Option<&str>) {
     }
 }
 
+/// Only `http`, `https` and `mailto` links from a message may be opened.
+fn is_openable_link(uri: &str) -> bool {
+    Url::parse(uri)
+        .ok()
+        .is_some_and(|url| matches!(url.scheme(), "http" | "https" | "mailto"))
+}
+
 fn connect_safe_links(label: &gtk::Label) {
     label.connect_activate_link(|_, uri| {
-        let allowed = Url::parse(uri)
-            .ok()
-            .is_some_and(|url| matches!(url.scheme(), "http" | "https" | "mailto"));
+        let allowed = is_openable_link(uri);
         if allowed {
             if let Err(error) =
                 gio::AppInfo::launch_default_for_uri(uri, gio::AppLaunchContext::NONE)
@@ -361,6 +366,10 @@ fn append_link_button(label: &str, href: &str, parent: &gtk::Box) {
     button.set_tooltip_text(Some(href));
     let href = href.to_owned();
     button.connect_clicked(move |_| {
+        // Same rule as inline links: only web and mail addresses are ever handed to the desktop.
+        if !is_openable_link(&href) {
+            return;
+        }
         if let Err(error) = gio::AppInfo::launch_default_for_uri(&href, gio::AppLaunchContext::NONE)
         {
             tracing::debug!(%error, "could not open an email link");

@@ -145,7 +145,8 @@ pub struct SyncSettings {
     /// the number of views a person actually visits.
     pub max_cached_messages: u32,
     /// Upper bound for one account's local mail database, in megabytes; `0` = no limit.
-    /// Past it, random older conversations are dropped (see `db::cache::enforce_size_limit`).
+    /// Past it, the least valuable cached data (old bodies first) is dropped until a predicted
+    /// amount of headroom is free again (see `db::budget` and `db::cache::enforce_size_limit`).
     pub max_db_mb: u32,
 }
 
@@ -167,7 +168,10 @@ pub const MAX_DB_MB_LIMIT: u32 = 4096;
 impl SyncSettings {
     /// The cap in megabytes, kept sane for a hand-edited file; `0` stays "unlimited".
     pub fn clamped_max_db_mb(&self) -> u32 {
-        self.max_db_mb.min(MAX_DB_MB_LIMIT)
+        match self.max_db_mb {
+            0 => 0,
+            mb => mb.clamp(crate::db::budget::MIN_LIMIT_MB, MAX_DB_MB_LIMIT),
+        }
     }
 
     /// A hand-edited config may hold anything; keep it inside a sane range so a typo
@@ -434,13 +438,9 @@ impl Config {
 
     /// Writes atomically (temp file + rename) so a crash cannot truncate the file.
     pub fn save(&self) -> Result<()> {
-        let path = Self::path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let tmp = path.with_extension("toml.tmp");
-        fs::write(&tmp, toml::to_string_pretty(self)?)?;
-        fs::rename(&tmp, &path)?;
+        // The file lists every signed-in address, so it is owner-only like every other
+        // private file here (the default umask would make it world-readable).
+        crate::store::write_private(&Self::path(), &toml::to_string_pretty(self)?)?;
         Ok(())
     }
 }

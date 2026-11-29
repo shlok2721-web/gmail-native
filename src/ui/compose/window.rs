@@ -21,7 +21,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use relm4::adw::prelude::*;
-use relm4::gtk::{gio, glib};
+use relm4::gtk::{gdk, gio, glib};
 use relm4::prelude::*;
 use relm4::{adw, gtk};
 
@@ -30,9 +30,10 @@ use super::SharedContacts;
 use crate::errors::AppError;
 use crate::gmail::client::GmailClient;
 use crate::gmail::mime;
+use crate::mail::outgoing;
 use crate::models::account::SendAs;
 use crate::models::autosave::{DraftSync, SaveStatus, ServerIds, SyncStep};
-use crate::models::body::human_size;
+use crate::models::body::{human_size, MAX_HTML_BYTES};
 use crate::models::draft::{
     attachment_fits, sanitize_filename, swap_signature, Attachment, ComposeSeed, Draft,
     ReplyContext, MAX_ATTACHMENT_BYTES,
@@ -102,6 +103,17 @@ pub enum ComposeInput {
     /// Any field changed.
     Edited,
     MarkdownToggled(bool),
+    /// Formatted content was pasted (copied from a web page, or the source of an HTML file).
+    /// `prefix` / `suffix` are the text before and after the cursor at the moment of pasting;
+    /// `text` is the clipboard's own plain-text version, used only if the HTML is unusable.
+    PasteRich {
+        html: String,
+        text: String,
+        prefix: String,
+        suffix: String,
+    },
+    /// Drop the pasted formatting and go back to editing the plain-text version.
+    RemoveFormatting,
     AutosaveTick(u64),
     FromChanged(u32),
     AddAttachments,
@@ -150,6 +162,9 @@ pub struct ComposeWindow {
     reply: Option<ReplyContext>,
     lossy_html: bool,
     markdown: bool,
+    /// Sanitized HTML body pasted by the person; while set, the text view shows (read-only)
+    /// its plain-text twin and the message is sent as multipart/alternative.
+    rich_html: Option<String>,
     attachments: Vec<Attachment>,
     next_attachment_id: u64,
     phase: Phase,
@@ -169,6 +184,8 @@ struct Ui {
     bcc: RecipientField,
     subject: gtk::Entry,
     body: gtk::TextView,
+    rich_banner: adw::Banner,
+    markdown_toggle: gtk::ToggleButton,
     attachment_box: gtk::Box,
     attachment_list: gtk::ListBox,
     attachment_total: gtk::Label,
@@ -251,6 +268,7 @@ impl SimpleComponent for ComposeWindow {
         let markdown_toggle = gtk::ToggleButton::with_label("Markdown");
         markdown_toggle.set_tooltip_text(Some("Write this message using Markdown formatting"));
         markdown_toggle.set_active(draft.markdown);
+        markdown_toggle.set_sensitive(draft.html.is_none());
         markdown_toggle.add_css_class("flat");
         {
             let input = sender.input_sender().clone();
@@ -326,6 +344,33 @@ impl SimpleComponent for ComposeWindow {
         body.set_vexpand(true);
         body.buffer().set_text(&draft.body);
         body.buffer().place_cursor(&body.buffer().start_iter());
+        // A formatted body is shown as its plain-text twin and cannot be edited in place:
+        // edits here would silently drift away from the HTML that is actually sent.
+        body.set_editable(draft.html.is_none());
+        body.set_cursor_visible(draft.html.is_none());
+        {
+            // Copying from a web page puts `text/html` on the clipboard beside the text, and
+            // the text view only ever reads the text. Take over the paste so the formatting
+            // is kept; everything that is not rich content is inserted exactly as before.
+            let input = sender.input_sender().clone();
+            body.connect_paste_clipboard(move |view| {
+                if !view.is_editable() {
+                    return;
+                }
+                let clipboard = view.clipboard();
+                let formats = clipboard.formats();
+                let has_html = formats.contain_mime_type("text/html");
+                let has_text = formats.contains_type(glib::Type::STRING);
+                if !has_html && !has_text {
+                    return; // e.g. an image: leave it to GTK
+                }
+                view.stop_signal_emission_by_name("paste-clipboard");
+                let (view, input) = (view.clone(), input.clone());
+                glib::MainContext::default().spawn_local(async move {
+                    handle_paste(view, clipboard, has_html, input).await;
+                });
+            });
+        }
         {
             let input = sender.input_sender().clone();
             body.buffer()
@@ -356,8 +401,19 @@ impl SimpleComponent for ComposeWindow {
         );
         banner.set_revealed(draft.lossy_html);
 
+        let rich_banner = adw::Banner::new(
+            "This message keeps the formatting you pasted. The box below is its plain-text version.",
+        );
+        rich_banner.set_button_label(Some("Remove formatting"));
+        rich_banner.set_revealed(draft.html.is_some());
+        {
+            let input = sender.input_sender().clone();
+            rich_banner.connect_button_clicked(move |_| input.emit(ComposeInput::RemoveFormatting));
+        }
+
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         column.append(&banner);
+        column.append(&rich_banner);
         if let Some(dropdown) = &from_dropdown {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             row.add_css_class("gm-compose-row");
@@ -443,7 +499,8 @@ impl SimpleComponent for ComposeWindow {
             keep_when_pristine: seed.keep_when_pristine,
             reply: draft.reply.clone(),
             lossy_html: draft.lossy_html,
-            markdown: draft.markdown,
+            markdown: draft.markdown && draft.html.is_none(),
+            rich_html: draft.html.clone(),
             attachments,
             next_attachment_id,
             identities,
@@ -456,6 +513,8 @@ impl SimpleComponent for ComposeWindow {
                 bcc,
                 subject,
                 body,
+                rich_banner,
+                markdown_toggle,
                 attachment_box,
                 attachment_list,
                 attachment_total,
@@ -479,8 +538,73 @@ impl SimpleComponent for ComposeWindow {
 
     fn update(&mut self, message: Self::Input, sender: ComponentSender<Self>) {
         match message {
+            ComposeInput::PasteRich {
+                html,
+                text,
+                prefix,
+                suffix,
+            } => {
+                if self.phase != Phase::Editing || self.rich_html.is_some() {
+                    return;
+                }
+                let combined = outgoing::prepare(&html).and_then(|rich| {
+                    let join = |before: &str, middle: &str, after: &str| {
+                        let mut out = String::from(before);
+                        if !before.is_empty() && !before.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        out.push_str(middle);
+                        if !after.is_empty() && !after.starts_with('\n') {
+                            out.push('\n');
+                        }
+                        out.push_str(after);
+                        out
+                    };
+                    let page = format!(
+                        "{}{}{}",
+                        outgoing::text_to_html(&prefix),
+                        rich.html,
+                        outgoing::text_to_html(&suffix)
+                    );
+                    (page.len() <= MAX_HTML_BYTES).then(|| (page, join(&prefix, &rich.text, &suffix)))
+                });
+                match combined {
+                    Some((page, plain)) => {
+                        self.rich_html = Some(page);
+                        self.markdown = false;
+                        self.ui.markdown_toggle.set_active(false);
+                        self.ui.markdown_toggle.set_sensitive(false);
+                        self.ui.body.buffer().set_text(&plain); // fires Edited
+                        self.ui.body.set_editable(false);
+                        self.ui.body.set_cursor_visible(false);
+                        self.ui.rich_banner.set_revealed(true);
+                        sender.input(ComposeInput::Edited);
+                    }
+                    None => {
+                        self.toast("That content couldn't be kept as formatted text, so it was pasted as plain text.");
+                        let fallback = if text.trim().is_empty() {
+                            crate::gmail::bodies::html_to_plain(&html)
+                        } else {
+                            text
+                        };
+                        insert_plain(&self.ui.body, &fallback);
+                    }
+                }
+            }
+
+            ComposeInput::RemoveFormatting => {
+                if self.phase == Phase::Editing && self.rich_html.take().is_some() {
+                    self.ui.body.set_editable(true);
+                    self.ui.body.set_cursor_visible(true);
+                    self.ui.rich_banner.set_revealed(false);
+                    self.ui.markdown_toggle.set_sensitive(true);
+                    self.ui.body.grab_focus();
+                    sender.input(ComposeInput::Edited);
+                }
+            }
+
             ComposeInput::MarkdownToggled(enabled) => {
-                if self.phase == Phase::Editing && self.markdown != enabled {
+                if self.phase == Phase::Editing && self.rich_html.is_none() && self.markdown != enabled {
                     self.markdown = enabled;
                     // The toggle affects the MIME representation, so it is part of the
                     // autosaved draft even when the text itself did not change.
@@ -516,6 +640,12 @@ impl SimpleComponent for ComposeWindow {
                 let old = self.identities[self.from_index].signature.clone();
                 let new = self.identities[index].signature.clone();
                 self.from_index = index;
+                if self.rich_html.is_some() {
+                    // The signature is part of the formatted body already; swapping it in the
+                    // plain-text twin alone would make the two halves disagree.
+                    sender.input(ComposeInput::Edited);
+                    return;
+                }
                 let current = self.body_text();
                 let swapped = swap_signature(&current, old.as_deref(), new.as_deref());
                 if swapped != current {
@@ -840,8 +970,9 @@ impl ComposeWindow {
             body: self.body_text(),
             attachments: self.attachments.clone(),
             reply: self.reply.clone(),
-            markdown: self.markdown,
+            markdown: self.markdown && self.rich_html.is_none(),
             lossy_html: self.lossy_html,
+            html: self.rich_html.clone(),
         };
         (draft, invalid)
     }
@@ -1068,4 +1199,97 @@ fn load_file(path: &std::path::Path) -> Result<Attachment, String> {
         mime_type,
         data: std::sync::Arc::new(data),
     })
+}
+
+// ---- paste handling ---------------------------------------------------------------------------
+
+/// Reads one clipboard format completely, or `None` if it is unreadable or unreasonably large.
+async fn read_clipboard_bytes(clipboard: &gdk::Clipboard, mime: &str) -> Option<Vec<u8>> {
+    let (stream, _) = clipboard
+        .read_future(&[mime], glib::Priority::DEFAULT)
+        .await
+        .ok()?;
+    let mut out = Vec::new();
+    loop {
+        let chunk = stream
+            .read_bytes_future(64 * 1024, glib::Priority::DEFAULT)
+            .await
+            .ok()?;
+        if chunk.is_empty() {
+            break;
+        }
+        out.extend_from_slice(&chunk);
+        if out.len() > MAX_HTML_BYTES * 2 {
+            return None; // UTF-16 doubles the size; anything beyond that is not an email body
+        }
+    }
+    let _ = stream.close_future(glib::Priority::DEFAULT).await;
+    Some(out)
+}
+
+/// The text before and after what a paste replaces (the selection, or the cursor).
+fn around_cursor(view: &gtk::TextView) -> (String, String) {
+    let buffer = view.buffer();
+    let (start, end) = buffer.selection_bounds().unwrap_or_else(|| {
+        let at = buffer.iter_at_mark(&buffer.get_insert());
+        (at, at)
+    });
+    let prefix = buffer.text(&buffer.start_iter(), &start, false).to_string();
+    let suffix = buffer.text(&end, &buffer.end_iter(), false).to_string();
+    (prefix, suffix)
+}
+
+/// What GTK's own paste would have done with text: replace the selection, insert, scroll.
+fn insert_plain(view: &gtk::TextView, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let buffer = view.buffer();
+    buffer.begin_user_action();
+    buffer.delete_selection(true, view.is_editable());
+    buffer.insert_at_cursor(text);
+    buffer.end_user_action();
+    view.scroll_mark_onscreen(&buffer.get_insert());
+}
+
+/// Decides what a paste is. Rich content (a copied page, or pasted HTML source) becomes a
+/// formatted body; anything else is inserted as plain text, as it always was.
+async fn handle_paste(
+    view: gtk::TextView,
+    clipboard: gdk::Clipboard,
+    has_html: bool,
+    input: relm4::Sender<ComposeInput>,
+) {
+    let html = if has_html {
+        read_clipboard_bytes(&clipboard, "text/html")
+            .await
+            .map(|bytes| outgoing::decode_clipboard_html(&bytes))
+    } else {
+        None
+    };
+    let text = clipboard
+        .read_text_future()
+        .await
+        .ok()
+        .flatten()
+        .map(|text| text.to_string())
+        .unwrap_or_default();
+
+    let rich = match html {
+        Some(html) if outgoing::has_structure(&html) => Some(html),
+        _ if outgoing::looks_like_html_source(&text) => Some(text.clone()),
+        _ => None,
+    };
+    match rich {
+        Some(html) => {
+            let (prefix, suffix) = around_cursor(&view);
+            input.emit(ComposeInput::PasteRich {
+                html,
+                text,
+                prefix,
+                suffix,
+            });
+        }
+        None => insert_plain(&view, &text),
+    }
 }

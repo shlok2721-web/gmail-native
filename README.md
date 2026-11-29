@@ -40,7 +40,7 @@ sign-in cannot save a session and the app says so instead of falling back to pla
 Each mailbox/category view keeps the newest configured number of conversations locally
 (default choices: 10, 20, 30, 50, 100 or 200). Cached mail is shown before network refresh.
 Older mail remains reachable through Gmail search; the cache-backed initial view does not
-provide additional cached pages. Cache errors are best-effort and should not prevent live
+provide additional cached pages. With a size limit set, old message bodies are evicted first, down to a margin predicted from the recent write rate. Cache errors are best-effort and should not prevent live
 Gmail access.
 
 ## HTML mail and images
@@ -54,6 +54,11 @@ cache and are refetched when needed.
 The compose toolbar includes a **Markdown** toggle. When enabled, the message is sent as
 plain text plus a sanitized HTML alternative, so recipients without HTML support still
 receive the original Markdown text.
+
+## Pasting formatted content
+Copying a page from a browser (or pasting an HTML file's source) into compose sends it as a
+formatted message with a plain-text alternative; **Remove formatting** goes back to plain text.
+See `M8-NOTES.md`.
 
 ## Icons
 Icons are loaded at run time from a directory of SVGs (`<icon-name>.svg`), searched in:

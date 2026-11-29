@@ -655,6 +655,10 @@ pub async fn load_bodies<F, Fut>(
                     }
                 }
             }
+            // Opening a conversation counts as use, so the size cap evicts what has gone
+            // unread the longest rather than what happened to be downloaded first.
+            let used: Vec<String> = found.iter().map(|(id, _)| id.clone()).collect();
+            let _ = cache::touch_messages(conn, &used);
             Ok(found)
         })
         .await,

@@ -272,12 +272,13 @@ impl SimpleComponent for SettingsWindow {
                 }
             },
         ));
-        // Disk budget for the whole cache. Over it, random older conversations are dropped.
+        // Disk budget for the whole cache. Over it, the least useful cached data is dropped.
         let limit = adw::SpinRow::with_range(0.0, f64::from(crate::config::MAX_DB_MB_LIMIT), 1.0);
         limit.set_title("Cache size limit (MB)");
         limit.set_subtitle(
-            "0 means no limit. When the cache grows past this, random older conversations are \
-             removed to make room for new mail.",
+            "0 means no limit; otherwise at least 8. When the cache grows past this, old message \
+             bodies are removed first, down to a margin sized to how fast new mail arrives. \
+             Removed mail is downloaded again when you open it.",
         );
         limit.set_value(f64::from(config.sync.clamped_max_db_mb()));
         {

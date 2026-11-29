@@ -2286,9 +2286,13 @@ impl SimpleComponent for Window {
                 if let Some(email) = signed_out {
                     self.config.forget_account(&email);
                     let gone = email.clone();
+                    let remaining = self.config.accounts.clone();
                     relm4::spawn(async move {
                         let _ = tokio::task::spawn_blocking(move || {
-                            crate::db::profiles::delete_avatar(&gone)
+                            crate::db::profiles::delete_avatar(&gone);
+                            // Photos looked up for senders are not tied to one account, so
+                            // keep only those of the accounts that are still signed in.
+                            crate::db::profiles::retain_only(&remaining);
                         })
                         .await;
                     });

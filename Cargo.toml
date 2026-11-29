@@ -79,6 +79,12 @@ cssparser = "0.34"
 html5ever = "0.40"
 markup5ever_rcdom = "0.40"
 
+# Sending pasted HTML: CSS inliner (class/`<style>` rules and `var()` become inline styles,
+# which is the only form mail clients honour). `default-features = false` is a *privacy*
+# requirement, not a size optimisation: the default `http` and `file` features let a pasted
+# `<link rel="stylesheet" href="...">` make the app fetch a URL or read a local file.
+css-inline = { version = "0.25", default-features = false }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 

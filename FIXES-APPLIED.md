@@ -17,3 +17,7 @@ This source snapshot includes the following targeted fixes:
 Source-level review and whitespace checks were completed. The uploaded build error was traced to `initialize_icon_placeholders`; the wrapper is now test-only.
 
 This environment does not contain `cargo`, `rustc`, or `rustfmt`, and does not contain the GTK4 development package. Therefore `cargo fmt`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo check`, and `cargo test` could not be executed here. The project must still be built and tested in its Rust + GTK development environment before treating this snapshot as release-verified.
+
+## M8
+
+See `M8-NOTES.md`: predicted-headroom cache size cap, formatted-HTML paste/send, and privacy hardening (profile DB and config permissions, link scheme check, sign-out purge).
