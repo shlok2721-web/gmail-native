@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use chrono::Local;
 use relm4::gtk::prelude::*;
+use relm4::gtk::{gdk, glib};
 use relm4::{adw, gtk};
 
 use crate::models::body::human_size;
@@ -37,6 +38,9 @@ pub fn build(
 
     let avatar = adw::Avatar::new(40, Some(sender_name.as_str()), true);
     avatar.set_valign(gtk::Align::Start);
+    if let Some(email) = sender_email {
+        load_sender_photo(&avatar, email);
+    }
 
     let name = gtk::Label::new(Some(&sender_name));
     name.set_xalign(0.0);
@@ -120,25 +124,12 @@ pub fn build(
         });
 
     card.append(&header);
-    if let Some(html_body) = html_body {
-        card.append(&html_body);
-    } else {
-        card.append(&body);
-    }
-
-    if truncated {
-        let note = gtk::Label::new(Some("This message is long; the rest is not shown here."));
-        note.set_xalign(0.0);
-        note.add_css_class("gm-message-meta");
-        note.set_margin_start(54);
-        note.set_margin_top(6);
-        card.append(&note);
-    }
     if let Some(body) = &message.body {
         if !body.attachments.is_empty() {
             let list = gtk::Box::new(gtk::Orientation::Vertical, 4);
             list.set_margin_start(54);
             list.set_margin_top(8);
+            list.set_margin_bottom(8);
             list.add_css_class("gm-attachments");
             for attachment in &body.attachments {
                 let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -154,7 +145,7 @@ pub fn build(
                 label.set_hexpand(true);
                 label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
                 label.set_selectable(true);
-                label.add_css_class("gm-message-meta");
+                label.add_css_class("gm-attachment-name");
                 row.append(&label);
 
                 let save = icon_button(Icon::Download, "Save attachment…");
@@ -174,6 +165,20 @@ pub fn build(
             }
             card.append(&list);
         }
+    }
+    if let Some(html_body) = html_body {
+        card.append(&html_body);
+    } else {
+        card.append(&body);
+    }
+
+    if truncated {
+        let note = gtk::Label::new(Some("This message is long; the rest is not shown here."));
+        note.set_xalign(0.0);
+        note.add_css_class("gm-message-meta");
+        note.set_margin_start(54);
+        note.set_margin_top(6);
+        card.append(&note);
     }
     card
 }
@@ -198,4 +203,23 @@ fn recipients_line(message: &MessageMeta, me: &str) -> String {
         line.push_str(&names(&message.cc));
     }
     line
+}
+
+/// Shows the sender's stored or looked-up photo in `avatar` once it is available; until then
+/// (and when there is none) the avatar keeps its initials.
+fn load_sender_photo(avatar: &adw::Avatar, email: &str) {
+    let email = email.to_owned();
+    let avatar = avatar.downgrade();
+    glib::spawn_future_local(async move {
+        let png = relm4::spawn(async move { crate::services::avatar::sender_thumbnail(&email).await })
+            .await
+            .ok()
+            .flatten();
+        let (Some(png), Some(avatar)) = (png, avatar.upgrade()) else {
+            return;
+        };
+        if let Ok(texture) = gdk::Texture::from_bytes(&glib::Bytes::from(&png[..])) {
+            avatar.set_custom_image(Some(&texture));
+        }
+    });
 }

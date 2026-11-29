@@ -243,6 +243,12 @@ pub struct Config {
     pub accounts: Vec<String>,
     /// Download each account's Google profile photo (64x64 thumbnail kept locally).
     pub profile_photos: bool,
+    /// Load remote (HTTPS) images in messages automatically, without the per-message
+    /// "Load images" button. Off by default: remote images can tell the sender you read it.
+    pub auto_load_remote_images: bool,
+    /// Look up photos of message senders on Gravatar (sends a hash of the sender's address
+    /// to gravatar.com). Off by default. Your own account photo does not need this.
+    pub sender_photos: bool,
     /// Legacy plain-text client (see [`OAuthSettings`]); never serialised any more.
     #[serde(skip_serializing_if = "OAuthSettings::is_empty")]
     pub oauth: OAuthSettings,
@@ -265,6 +271,8 @@ impl Default for Config {
             account: None,
             accounts: Vec::new(),
             profile_photos: true,
+            auto_load_remote_images: false,
+            sender_photos: false,
             oauth: OAuthSettings::default(),
             compose: ComposeSettings::default(),
             reading_pane: ReadingPane::default(),

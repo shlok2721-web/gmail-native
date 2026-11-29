@@ -48,6 +48,10 @@ pub enum SettingsOutput {
     /// Database size cap in megabytes (0 = unlimited).
     DbLimit(u32),
     ProfilePhotos(bool),
+    /// Load remote images in messages automatically.
+    RemoteImages(bool),
+    /// Look up sender photos on Gravatar.
+    SenderPhotos(bool),
     PollInterval(u32),
     Notifications(NotifySettings),
     Background(bool),
@@ -295,6 +299,32 @@ impl SimpleComponent for SettingsWindow {
             },
         ));
         general.add(&cache);
+
+        let privacy = adw::PreferencesGroup::new();
+        privacy.set_title("Privacy");
+        privacy.add(&switch_row(
+            "Load remote images automatically",
+            Some("Shows images hosted on the web without asking. Senders can then see that you opened a message."),
+            config.auto_load_remote_images,
+            {
+                let sender = sender.clone();
+                move |on| {
+                    let _ = sender.output(SettingsOutput::RemoteImages(on));
+                }
+            },
+        ));
+        privacy.add(&switch_row(
+            "Show sender photos",
+            Some("Looks up each sender's picture on Gravatar, which sends a hash of their address to gravatar.com. Takes effect for conversations opened from now on."),
+            config.sender_photos,
+            {
+                let sender = sender.clone();
+                move |on| {
+                    let _ = sender.output(SettingsOutput::SenderPhotos(on));
+                }
+            },
+        ));
+        general.add(&privacy);
 
         let checking = adw::PreferencesGroup::new();
         checking.set_title("New mail");

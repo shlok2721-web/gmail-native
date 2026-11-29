@@ -1,11 +1,13 @@
 //! Privacy-first message images.
 //!
-//! Remote images never load automatically. A user must opt in for each message, and
+//! Remote images do not load automatically unless the user enables "Load remote images
+//! automatically" in Settings; otherwise a user must opt in for each message, and
 //! requests use a separate HTTPS-only client that never receives Gmail credentials.
 //! Decoded textures and consent are process-local and are discarded on sign-out.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -186,8 +188,18 @@ fn load_or_queue(url: String, waiter: Waiter) {
     });
 }
 
+/// User preference: load remote images without asking (Settings > Privacy).
+static AUTO_LOAD: AtomicBool = AtomicBool::new(false);
+
+/// Applies the "load remote images automatically" preference. Affects messages rendered
+/// from now on; already open conversations keep their "Load images" bar.
+pub fn set_auto_load(enabled: bool) {
+    AUTO_LOAD.store(enabled, Ordering::Relaxed);
+}
+
 fn message_allowed(message_id: &str) -> bool {
-    STATE.with(|state| state.borrow().allowed_messages.contains(message_id))
+    AUTO_LOAD.load(Ordering::Relaxed)
+        || STATE.with(|state| state.borrow().allowed_messages.contains(message_id))
 }
 
 fn grant_message(message_id: &str) {

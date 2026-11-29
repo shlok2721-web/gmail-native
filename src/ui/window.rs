@@ -1866,6 +1866,9 @@ impl SimpleComponent for Window {
                     },
                 });
 
+        crate::mail::html::images::set_auto_load(config.auto_load_remote_images);
+        crate::services::avatar::set_online_lookup(config.sender_photos);
+
         // The settings window; it reports every change as soon as it is made.
         let settings = SettingsWindow::builder()
             .launch(SettingsInit {
@@ -2978,6 +2981,16 @@ impl SimpleComponent for Window {
                     if on {
                         self.refresh_avatar(&sender);
                     }
+                }
+                SettingsOutput::SenderPhotos(on) => {
+                    self.config.sender_photos = on;
+                    crate::services::avatar::set_online_lookup(on);
+                    self.persist();
+                }
+                SettingsOutput::RemoteImages(on) => {
+                    self.config.auto_load_remote_images = on;
+                    crate::mail::html::images::set_auto_load(on);
+                    self.persist();
                 }
                 SettingsOutput::Notifications(settings) => {
                     self.config.notifications = settings;

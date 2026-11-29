@@ -456,13 +456,24 @@ paned .gm-conversation-title {
 }
 
 .gm-attachment-row {
-  padding: 4px 6px 4px 10px;
+  padding: 6px 8px 6px 12px;
   border-radius: 10px;
-  border: 1px solid alpha(@view_fg_color, 0.10);
+  border: 1px solid alpha(@view_fg_color, 0.28);
+  background-color: alpha(@view_fg_color, 0.07);
+}
+
+/* Full-strength text so the file name stays readable in dark mode too. */
+.gm-attachment-name {
+  font-size: 13px;
+  color: @view_fg_color;
+}
+
+.gm-attachment-row image {
+  color: @view_fg_color;
 }
 
 .gm-attachment-row:hover {
-  background-color: alpha(@view_fg_color, 0.04);
+  background-color: alpha(@view_fg_color, 0.12);
 }
 
 .gm-attachment-row button.flat {
