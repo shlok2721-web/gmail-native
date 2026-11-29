@@ -379,7 +379,10 @@ impl Config {
         glib::user_data_dir()
             .join(env!("CARGO_PKG_NAME"))
             .join("accounts")
-            .join(format!("{}.contacts.json", Self::safe_file_stem(account_email)))
+            .join(format!(
+                "{}.contacts.json",
+                Self::safe_file_stem(account_email)
+            ))
     }
 
     /// Pending snooze wake-ups of one account (kept across sign-out, see [`Self::snooze_path`]).
@@ -387,7 +390,10 @@ impl Config {
         glib::user_data_dir()
             .join(env!("CARGO_PKG_NAME"))
             .join("accounts")
-            .join(format!("{}.snoozed.json", Self::safe_file_stem(account_email)))
+            .join(format!(
+                "{}.snoozed.json",
+                Self::safe_file_stem(account_email)
+            ))
     }
 
     /// The small shared database of profile-photo thumbnails (see `db::profiles`).

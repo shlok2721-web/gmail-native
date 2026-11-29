@@ -270,7 +270,11 @@ where
         }
     }
     let confirmed_ids: Vec<&str> = page.threads.iter().map(|t| t.id.as_str()).collect();
-    if confirmed_ids.iter().copied().ne(last_shown.iter().map(String::as_str)) {
+    if confirmed_ids
+        .iter()
+        .copied()
+        .ne(last_shown.iter().map(String::as_str))
+    {
         // What Gmail confirmed is not what is on screen: a conversation was deleted since
         // the list (so a cached-only row must go), or the cached order was out of date.
         on_page(page).await;

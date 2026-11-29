@@ -2294,9 +2294,10 @@ impl SimpleComponent for Window {
                 match (self.config.accounts.first().cloned(), self.oauth.clone()) {
                     (Some(next), Some(oauth)) => {
                         self.config.account = Some(next.clone());
-                        self.signin.emit(SignInInput::SetState(SignInState::Busy(
-                            format!("Switching to {next}…"),
-                        )));
+                        self.signin
+                            .emit(SignInInput::SetState(SignInState::Busy(format!(
+                                "Switching to {next}…"
+                            ))));
                         Self::start_restore(next, oauth, &sender);
                     }
                     _ => {}
@@ -2350,8 +2351,14 @@ impl SimpleComponent for Window {
 
             // ---- accounts ----
             WindowInput::SwitchAccount(email) => {
-                let current = self.session.as_ref().map(|s| s.account.email_address.clone());
-                if current.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&email)) {
+                let current = self
+                    .session
+                    .as_ref()
+                    .map(|s| s.account.email_address.clone());
+                if current
+                    .as_deref()
+                    .is_some_and(|c| c.eq_ignore_ascii_case(&email))
+                {
                     return;
                 }
                 let Some(oauth) = self.oauth.clone() else {
@@ -2359,7 +2366,9 @@ impl SimpleComponent for Window {
                 };
                 if !self.composers.is_empty() {
                     // Switching closes compose windows; never throw away a draft silently.
-                    self.toast("Finish or close your open compose windows before switching accounts");
+                    self.toast(
+                        "Finish or close your open compose windows before switching accounts",
+                    );
                     return;
                 }
                 self.close_thread();
@@ -2395,7 +2404,10 @@ impl SimpleComponent for Window {
                 let current = self.config.account.clone();
                 let emails: Vec<String> = entries.iter().map(|e| e.email.clone()).collect();
                 self.signin.emit(SignInInput::SetAccounts(emails));
-                self.header.emit(HeaderInput::SetAccounts { current, accounts: entries });
+                self.header.emit(HeaderInput::SetAccounts {
+                    current,
+                    accounts: entries,
+                });
             }
             WindowInput::AvatarUpdated => self.load_accounts(&sender),
 

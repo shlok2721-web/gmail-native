@@ -39,7 +39,10 @@ pub enum SettingsOutput {
     ColorScheme(ColorSchemePref),
     Density(Density),
     ReadingPane(ReadingPane),
-    Tab { category: Category, enabled: bool },
+    Tab {
+        category: Category,
+        enabled: bool,
+    },
     UndoDelay(u32),
     CacheSize(u32),
     /// Database size cap in megabytes (0 = unlimited).
@@ -49,7 +52,10 @@ pub enum SettingsOutput {
     Notifications(NotifySettings),
     Background(bool),
     CreateLabel(String),
-    RenameLabel { id: LabelId, name: String },
+    RenameLabel {
+        id: LabelId,
+        name: String,
+    },
     DeleteLabel(LabelId),
 }
 

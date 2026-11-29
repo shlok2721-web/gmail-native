@@ -270,11 +270,10 @@ impl SimpleComponent for Header {
         while let Some(child) = widgets.others.first_child() {
             widgets.others.remove(&child);
         }
-        for entry in self
-            .accounts
-            .iter()
-            .filter(|e| open.as_deref().map_or(true, |o| !o.eq_ignore_ascii_case(&e.email)))
-        {
+        for entry in self.accounts.iter().filter(|e| {
+            open.as_deref()
+                .map_or(true, |o| !o.eq_ignore_ascii_case(&e.email))
+        }) {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             let small = adw::Avatar::new(28, Some(&entry.display_name), true);
             small.set_custom_image(entry.avatar_png.as_deref().and_then(texture).as_ref());
@@ -285,13 +284,16 @@ impl SimpleComponent for Header {
             let button = gtk::Button::new();
             button.set_child(Some(&row));
             button.add_css_class("flat");
-            let (sender, popover, email) = (sender.clone(), widgets.popover.clone(), entry.email.clone());
+            let (sender, popover, email) =
+                (sender.clone(), widgets.popover.clone(), entry.email.clone());
             button.connect_clicked(move |_| {
                 popover.popdown();
                 let _ = sender.output(HeaderOutput::SwitchAccount(email.clone()));
             });
             widgets.others.append(&button);
         }
-        widgets.others.set_visible(widgets.others.first_child().is_some());
+        widgets
+            .others
+            .set_visible(widgets.others.first_child().is_some());
     }
 }

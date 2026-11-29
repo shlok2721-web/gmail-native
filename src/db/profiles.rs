@@ -120,7 +120,10 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM avatars", [], |row| row.get(0))
             .unwrap();
         assert_eq!(rows, 1);
-        assert_eq!(get_on(&conn, "ANN@example.org").unwrap().unwrap().png, b"second");
+        assert_eq!(
+            get_on(&conn, "ANN@example.org").unwrap().unwrap().png,
+            b"second"
+        );
         assert!(get_on(&conn, "bob@example.org").unwrap().is_none());
         drop(conn);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());

@@ -78,7 +78,8 @@ impl CacheDb {
             // give freed pages back to the file instead of only recycling them. On a fresh
             // file the setting takes effect at once; a database created before it existed
             // is rebuilt a single time with VACUUM (it is a cache, so it is small).
-            let auto_vacuum: i64 = conn.pragma_query_value(None, "auto_vacuum", |row| row.get(0))?;
+            let auto_vacuum: i64 =
+                conn.pragma_query_value(None, "auto_vacuum", |row| row.get(0))?;
             if auto_vacuum != 2 {
                 conn.pragma_update(None, "auto_vacuum", 2)?;
                 conn.execute_batch("VACUUM;")?;

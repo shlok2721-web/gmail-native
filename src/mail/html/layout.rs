@@ -268,11 +268,7 @@ fn plain_text(nodes: &[Node], out: &mut String) -> bool {
                 out.push_str(&clean_text(text, false));
                 out.push(' ');
             }
-            Node::Element {
-                tag,
-                children,
-                ..
-            } => {
+            Node::Element { tag, children, .. } => {
                 if tag == "img" || is_block(tag) {
                     return false;
                 }

@@ -113,7 +113,10 @@ impl GmailClient {
         let max = query.max_results.to_string();
         let mut params: Vec<(&str, &str)> = vec![
             ("maxResults", max.as_str()),
-            ("fields", "threads(id,historyId),nextPageToken,resultSizeEstimate"),
+            (
+                "fields",
+                "threads(id,historyId),nextPageToken,resultSizeEstimate",
+            ),
         ];
         for id in &query.label_ids {
             params.push(("labelIds", id.as_str()));

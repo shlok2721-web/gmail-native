@@ -27,9 +27,9 @@ struct UserInfo {
 pub fn is_google_image_url(url: &str) -> bool {
     url::Url::parse(url).ok().is_some_and(|parsed| {
         parsed.scheme() == "https"
-            && parsed
-                .host_str()
-                .is_some_and(|host| host == "googleusercontent.com" || host.ends_with(".googleusercontent.com"))
+            && parsed.host_str().is_some_and(|host| {
+                host == "googleusercontent.com" || host.ends_with(".googleusercontent.com")
+            })
     })
 }
 
@@ -75,10 +75,16 @@ mod tests {
 
     #[test]
     fn only_google_image_hosts_over_https_are_accepted() {
-        assert!(is_google_image_url("https://lh3.googleusercontent.com/a/abc=s96-c"));
-        assert!(!is_google_image_url("http://lh3.googleusercontent.com/a/abc"));
+        assert!(is_google_image_url(
+            "https://lh3.googleusercontent.com/a/abc=s96-c"
+        ));
+        assert!(!is_google_image_url(
+            "http://lh3.googleusercontent.com/a/abc"
+        ));
         assert!(!is_google_image_url("https://evilgoogleusercontent.com/a"));
-        assert!(!is_google_image_url("https://example.org/googleusercontent.com"));
+        assert!(!is_google_image_url(
+            "https://example.org/googleusercontent.com"
+        ));
         assert!(!is_google_image_url("not a url"));
     }
 }

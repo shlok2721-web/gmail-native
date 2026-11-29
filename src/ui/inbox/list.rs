@@ -391,11 +391,7 @@ impl Inbox {
 
         let was_empty = self.len() == 0;
         let shown = self.displayed_ids();
-        let queued: HashSet<String> = self
-            .held
-            .iter()
-            .map(|t| t.id.as_str().to_owned())
-            .collect();
+        let queued: HashSet<String> = self.held.iter().map(|t| t.id.as_str().to_owned()).collect();
         self.order = target
             .iter()
             .enumerate()
@@ -432,7 +428,11 @@ impl Inbox {
         }
         if !self.held.is_empty() {
             // The very first rows of an empty list appear at once; the rest follow evenly.
-            let delay = if was_empty { Duration::ZERO } else { self.reveal_gap };
+            let delay = if was_empty {
+                Duration::ZERO
+            } else {
+                self.reveal_gap
+            };
             self.schedule_reveal(delay);
         }
     }
