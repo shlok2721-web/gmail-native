@@ -5,6 +5,7 @@
 //! via `fields=`, which keeps payloads small. Gmail's own batch endpoint is a possible
 //! later optimisation.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -29,6 +30,9 @@ const THREAD_FIELDS: &str =
 #[derive(Debug, Clone, Default)]
 pub struct IdPage {
     pub ids: Vec<String>,
+    /// Thread id -> Gmail's `historyId` for it (its version). Lets the caller skip
+    /// conversations it already holds in exactly this state.
+    pub versions: HashMap<String, String>,
     pub next_page_token: Option<String>,
     pub estimate: Option<u32>,
 }
@@ -109,7 +113,7 @@ impl GmailClient {
         let max = query.max_results.to_string();
         let mut params: Vec<(&str, &str)> = vec![
             ("maxResults", max.as_str()),
-            ("fields", "threads(id),nextPageToken,resultSizeEstimate"),
+            ("fields", "threads(id,historyId),nextPageToken,resultSizeEstimate"),
         ];
         for id in &query.label_ids {
             params.push(("labelIds", id.as_str()));
@@ -124,8 +128,17 @@ impl GmailClient {
             params.push(("pageToken", token.as_str()));
         }
         let list: ThreadList = self.get("/users/me/threads", &params).await?;
+        let mut ids = Vec::with_capacity(list.threads.len());
+        let mut versions = HashMap::with_capacity(list.threads.len());
+        for thread in list.threads {
+            if let Some(version) = thread.history_id {
+                versions.insert(thread.id.clone(), version);
+            }
+            ids.push(thread.id);
+        }
         Ok(IdPage {
-            ids: list.threads.into_iter().map(|thread| thread.id).collect(),
+            ids,
+            versions,
             next_page_token: list.next_page_token,
             estimate: list.result_size_estimate,
         })
@@ -165,6 +178,7 @@ impl GmailClient {
             total_estimate: total,
             next_page_token: list.next_page_token,
             seen,
+            from_cache: false,
         })
     }
 
@@ -272,6 +286,7 @@ impl GmailClient {
             total_estimate: total,
             next_page_token: None,
             seen,
+            from_cache: false,
         })
     }
 

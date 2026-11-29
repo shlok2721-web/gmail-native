@@ -17,10 +17,12 @@
 //!   not duplicated on disk) kept in sync with `messages` by triggers, for offline search.
 //! * `sync_state` — a small key/value table; today just the Gmail `historyId` that
 //!   incremental sync resumes from.
+//! * `threads.history_id` (v2) — per-conversation Gmail version number, so an unchanged
+//!   conversation that is already stored is never downloaded again.
 
 use rusqlite::Connection;
 
-pub const CURRENT_VERSION: i32 = 1;
+pub const CURRENT_VERSION: i32 = 2;
 
 /// `MIGRATIONS[0]` takes a fresh (version 0) database to version 1, and so on.
 /// Each entry runs inside one transaction (see `db::migrate`).
@@ -105,6 +107,20 @@ pub const MIGRATIONS: &[&str] = &[
         INSERT INTO messages_fts(rowid, subject, body_text, from_name, from_email)
         VALUES (new.rowid, new.subject, coalesce(new.body_text, ''), new.from_name, new.from_email);
     END;
+    "#,
+    // v1 -> v2
+    //
+    // `history_id` is the `historyId` Gmail's `threads.list` reported for the thread the last
+    // time it was stored. It is Gmail's own "version number" of a conversation: if the
+    // list still reports the same number, nothing about the thread changed and it does not
+    // have to be fetched again (see `sync::load_view`). NULL (every row from before this
+    // migration) simply means "unknown, fetch it once".
+    //
+    // `has_attachment` is stored now because skipping the refetch means the cached row is
+    // all the list ever sees of that thread, so it must be complete.
+    r#"
+    ALTER TABLE threads ADD COLUMN history_id TEXT;
+    ALTER TABLE threads ADD COLUMN has_attachment INTEGER NOT NULL DEFAULT 0;
     "#,
 ];
 

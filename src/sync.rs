@@ -109,6 +109,7 @@ fn page_of(
         start: 0,
         next_page_token,
         seen,
+        from_cache: false,
     }
 }
 
@@ -147,6 +148,13 @@ where
         .iter()
         .map(|t| (t.id.as_str().to_owned(), t.clone()))
         .collect();
+    // The ids on screen after the latest `on_page`, so the very last step only sends a page
+    // when what Gmail confirmed differs from what is already being shown.
+    let mut last_shown: Vec<String> = cached
+        .threads
+        .iter()
+        .map(|t| t.id.as_str().to_owned())
+        .collect();
     if !cached.threads.is_empty() {
         on_page(cached).await;
     }
@@ -163,6 +171,7 @@ where
     query.page_token = None;
     let id_page = client.list_thread_id_page(&query).await?;
     let (next_token, estimate) = (id_page.next_page_token.clone(), id_page.estimate);
+    let id_versions = id_page.versions;
     let ids: Vec<String> = id_page.ids.into_iter().take(keep_n as usize).collect();
 
     // An empty mailbox is a real answer: clear the cached rows and tell the caller,
@@ -181,26 +190,67 @@ where
         return Ok(());
     }
 
+    // Which of these conversations does the cache already hold in exactly the state Gmail
+    // reports? `threads.list` gives every conversation a `historyId` (its version number),
+    // and the version stored with the cached copy is compared with it. Equal means nothing
+    // changed, so the stored copy *is* the answer and nothing is downloaded for it; once
+    // every listed conversation is like that the view has reached its equilibrium and this
+    // sync costs just the two list calls. Only new or changed conversations are fetched.
+    let stored_versions = {
+        let candidates: Vec<String> = ids
+            .iter()
+            .filter(|id| cached_by_id.contains_key(*id))
+            .cloned()
+            .collect();
+        best_effort(
+            "reading cached versions",
+            db.run(move |conn| cache::thread_versions(conn, &candidates))
+                .await,
+        )
+        .unwrap_or_default()
+    };
     let mut fresh: HashMap<String, ThreadSummary> = HashMap::with_capacity(ids.len());
-    for batch in ids.chunks(BATCH_SIZE) {
+    let mut to_fetch: Vec<String> = Vec::new();
+    for id in &ids {
+        let unchanged = match (id_versions.get(id), stored_versions.get(id)) {
+            (Some(listed), Some(stored)) => listed == stored,
+            _ => false,
+        };
+        match cached_by_id.get(id) {
+            Some(row) if unchanged => {
+                fresh.insert(id.clone(), row.clone());
+            }
+            _ => to_fetch.push(id.clone()),
+        }
+    }
+
+    for batch in to_fetch.chunks(BATCH_SIZE) {
         let (summaries, seen) = client.fetch_summaries(batch.to_vec(), me).await?;
         {
             let rows = summaries.clone();
+            let versions: Vec<(String, String)> = summaries
+                .iter()
+                .filter_map(|s| {
+                    id_versions
+                        .get(s.id.as_str())
+                        .map(|version| (s.id.as_str().to_owned(), version.clone()))
+                })
+                .collect();
             best_effort(
                 "caching a batch",
-                db.run(move |conn| cache::upsert_threads(conn, &rows)).await,
+                db.run(move |conn| {
+                    cache::upsert_threads(conn, &rows)?;
+                    cache::store_versions(conn, &versions)
+                })
+                .await,
             );
         }
         for summary in summaries {
             fresh.insert(summary.id.as_str().to_owned(), summary);
         }
-        on_page(page_of(
-            assemble(&ids, &fresh, &cached_by_id),
-            seen,
-            next_token.clone(),
-            estimate,
-        ))
-        .await;
+        let shown = assemble(&ids, &fresh, &cached_by_id);
+        last_shown = shown.iter().map(|t| t.id.as_str().to_owned()).collect();
+        on_page(page_of(shown, seen, next_token.clone(), estimate)).await;
     }
 
     // Final state: only what Gmail confirmed. A thread that was deleted between the list
@@ -219,9 +269,10 @@ where
             persist_view_history_id(db, view_key, baseline_history_id.as_deref()).await;
         }
     }
-    if page.threads.len() < ids.len() {
-        // Some ids never resolved (deleted since the list), so the last page shown may
-        // still contain a cached-only row; send the confirmed one.
+    let confirmed_ids: Vec<&str> = page.threads.iter().map(|t| t.id.as_str()).collect();
+    if confirmed_ids.iter().copied().ne(last_shown.iter().map(String::as_str)) {
+        // What Gmail confirmed is not what is on screen: a conversation was deleted since
+        // the list (so a cached-only row must go), or the cached order was out of date.
         on_page(page).await;
     }
     Ok(())
@@ -273,6 +324,9 @@ pub struct MoreState {
     pub pending: VecDeque<String>,
     pub token: Option<String>,
     pub estimate: Option<u32>,
+    /// Gmail's version number (`historyId`) of the ids in `pending`, stored with each
+    /// conversation once it is fetched (see [`load_view`]).
+    pub versions: HashMap<String, String>,
 }
 
 impl MoreState {
@@ -281,6 +335,7 @@ impl MoreState {
             pending: VecDeque::new(),
             token: page.next_page_token.clone(),
             estimate: Some(page.total_estimate),
+            versions: HashMap::new(),
         }
     }
 
@@ -319,6 +374,7 @@ pub async fn load_more_batch(
         next.max_results = PAGE_SIZE;
         let page = client.list_thread_id_page(&next).await?;
         state.pending.extend(page.ids);
+        state.versions.extend(page.versions);
         state.token = page.next_page_token;
         state.estimate = page.estimate.or(state.estimate);
     }
@@ -329,9 +385,22 @@ pub async fn load_more_batch(
     let (summaries, seen) = client.fetch_summaries(ids, me).await?;
     {
         let rows = summaries.clone();
+        let versions: Vec<(String, String)> = summaries
+            .iter()
+            .filter_map(|s| {
+                state
+                    .versions
+                    .remove(s.id.as_str())
+                    .map(|version| (s.id.as_str().to_owned(), version))
+            })
+            .collect();
         best_effort(
             "caching an older batch",
-            db.run(move |conn| cache::upsert_threads(conn, &rows)).await,
+            db.run(move |conn| {
+                cache::upsert_threads(conn, &rows)?;
+                cache::store_versions(conn, &versions)
+            })
+            .await,
         );
     }
     Ok((summaries, seen, state))

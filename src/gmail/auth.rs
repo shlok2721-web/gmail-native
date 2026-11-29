@@ -29,7 +29,10 @@ pub const REVOKE_ENDPOINT: &str = "https://oauth2.googleapis.com/revoke";
 /// so users should not need to consent again. Narrower scopes can be adopted later
 /// if Google's verification process asks for it.
 pub const GMAIL_MODIFY: &str = "https://www.googleapis.com/auth/gmail.modify";
-pub const SCOPES: [&str; 1] = [GMAIL_MODIFY];
+/// Lets the app read the account's own profile picture (`userinfo` endpoint). Optional:
+/// a token without it keeps working, the account just shows its initials instead of a photo.
+pub const USERINFO_PROFILE: &str = "https://www.googleapis.com/auth/userinfo.profile";
+pub const SCOPES: [&str; 2] = [GMAIL_MODIFY, USERINFO_PROFILE];
 /// A stored token that lacks this scope (granted by an older version) must re-consent.
 pub const REQUIRED_SCOPE: &str = GMAIL_MODIFY;
 

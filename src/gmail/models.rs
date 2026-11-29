@@ -82,6 +82,10 @@ pub struct ThreadList {
 #[derive(Debug, Deserialize)]
 pub struct ThreadRef {
     pub id: String,
+    /// Gmail's version number of the thread (`threads.list` reports it per row). Two lists
+    /// that show the same value for the same id describe an unchanged conversation.
+    #[serde(default, rename = "historyId")]
+    pub history_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

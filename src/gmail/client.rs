@@ -139,6 +139,12 @@ impl GmailClient {
         }
     }
 
+    /// The shared HTTPS-only client, for the few downloads that are not Gmail API calls
+    /// (profile pictures, see `gmail::profile`).
+    pub(super) fn http(&self) -> &reqwest::Client {
+        &self.inner.http
+    }
+
     /// Revokes the refresh token at Google (best effort).
     pub async fn revoke(&self) {
         auth::revoke_token(&self.inner.http, &self.inner.tokens.refresh_token).await;

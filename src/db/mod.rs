@@ -10,9 +10,11 @@
 
 pub mod cache;
 pub mod key;
+pub mod profiles;
 pub mod schema;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
@@ -22,6 +24,9 @@ use crate::errors::{AppError, Result};
 #[derive(Clone)]
 pub struct CacheDb {
     inner: Arc<Mutex<Connection>>,
+    /// Size cap in bytes, `0` = unlimited. Shared by every clone of this handle, so a
+    /// change in Settings reaches the sync tasks that are already running.
+    limit_bytes: Arc<AtomicU64>,
 }
 
 /// 32 raw bytes as the 64-hex-digit literal SQLCipher's `PRAGMA key = "x'…'"` form wants.
@@ -69,6 +74,15 @@ impl CacheDb {
                             .to_owned(),
                     )
                 })?;
+            // INCREMENTAL auto-vacuum (value 2) lets the size cap (`cache::enforce_size_limit`)
+            // give freed pages back to the file instead of only recycling them. On a fresh
+            // file the setting takes effect at once; a database created before it existed
+            // is rebuilt a single time with VACUUM (it is a cache, so it is small).
+            let auto_vacuum: i64 = conn.pragma_query_value(None, "auto_vacuum", |row| row.get(0))?;
+            if auto_vacuum != 2 {
+                conn.pragma_update(None, "auto_vacuum", 2)?;
+                conn.execute_batch("VACUUM;")?;
+            }
             conn.pragma_update(None, "journal_mode", "WAL")?;
             conn.pragma_update(None, "foreign_keys", true)?;
             // Fast is more valuable than crash-proof-to-the-last-microsecond for a
@@ -78,6 +92,7 @@ impl CacheDb {
             schema::migrate(&mut conn)?;
             Ok(Self {
                 inner: Arc::new(Mutex::new(conn)),
+                limit_bytes: Arc::new(AtomicU64::new(0)),
             })
         })
         .await
@@ -87,20 +102,39 @@ impl CacheDb {
     /// Runs `work` against the connection on the blocking pool. `work` is `Send` and
     /// takes `&Connection`, so callers write plain, synchronous `rusqlite` code and let
     /// this handle the thread hop.
+    ///
+    /// When a size cap is set, it is enforced right after `work` has finished (and whether
+    /// or not it succeeded), so every write path is capped without having to know about it.
     pub async fn run<T, F>(&self, work: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T> + Send + 'static,
     {
         let inner = self.inner.clone();
+        let limit = self.limit_bytes.clone();
         tokio::task::spawn_blocking(move || {
             let conn = inner
                 .lock()
                 .map_err(|_| AppError::Db("cache lock poisoned".to_owned()))?;
-            work(&conn)
+            let result = work(&conn);
+            let max_bytes = limit.load(Ordering::Relaxed);
+            if max_bytes > 0 {
+                if let Err(error) = cache::enforce_size_limit(&conn, max_bytes) {
+                    tracing::debug!(%error, "could not enforce the cache size limit");
+                }
+            }
+            result
         })
         .await
         .map_err(|error| AppError::Db(error.to_string()))?
+    }
+
+    /// Sets the size cap in megabytes (`0` = unlimited) and enforces it right away.
+    pub async fn apply_limit_mb(&self, megabytes: u32) {
+        self.limit_bytes
+            .store(u64::from(megabytes) * 1024 * 1024, Ordering::Relaxed);
+        // An empty job is enough: `run` enforces the cap after every job.
+        let _ = self.run(|_| Ok(())).await;
     }
 }
 

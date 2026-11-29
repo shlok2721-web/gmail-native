@@ -3,7 +3,10 @@
 //! Network policy: only `accounts.google.com` (consent page, opened in the user's
 //! browser), `oauth2.googleapis.com` (token exchange) and `gmail.googleapis.com`
 //! (the REST API, including its `/upload/` endpoints on the same host) are ever contacted,
-//! always over HTTPS. Compose, drafts and sending add no new host.
+//! always over HTTPS. Compose, drafts and sending add no new host. The one addition is
+//! the optional profile photo (`profile.rs`): `www.googleapis.com` (the `userinfo`
+//! endpoint) and `*.googleusercontent.com` (the picture itself), both Google's, and
+//! switched off by the "Show profile photos" setting.
 
 pub mod actions;
 pub mod attachments;
@@ -16,6 +19,7 @@ pub mod history;
 pub mod labels;
 pub mod mime;
 pub mod models;
+pub mod profile;
 pub mod quota;
 pub mod send;
 pub mod sendas;

@@ -30,7 +30,7 @@ use crate::gmail::labels;
 use crate::gmail::mime::new_message_id;
 use crate::gmail::send::{Confirmation, SendResult};
 use crate::gmail::threads::ThreadQuery;
-use crate::models::account::{own_addresses, SendAs};
+use crate::models::account::{own_addresses, Account, AccountEntry, SendAs};
 use crate::models::action::ThreadAction;
 use crate::models::body::MessageBody;
 use crate::models::contacts::Contacts;
@@ -121,6 +121,11 @@ pub struct Window {
     /// The Google OAuth client in use; resolved from the keyring at start-up.
     oauth: Option<OAuthClient>,
     session: Option<Session>,
+    /// While the session is still being restored (or cannot be, offline), the account whose
+    /// saved mail is already on screen. The mailbox page is shown for it.
+    preview_email: Option<String>,
+    /// The first load of the new session keeps the preview rows instead of clearing them.
+    keep_preview: bool,
     mailbox: Mailbox,
     category: Category,
     query: Option<String>,
@@ -194,6 +199,24 @@ pub enum WindowInput {
     },
     SessionExpired(String),
     SignOutRequested,
+    // offline-first start-up
+    /// Mail that is already on disk, shown before the session is ready.
+    OfflinePreview {
+        email: String,
+        page: ThreadPage,
+    },
+    /// Restoring the session failed for a reason that is not "signed out" (no network).
+    RestoreOffline {
+        message: String,
+    },
+    RetryRestore,
+    // accounts
+    SwitchAccount(String),
+    AddAccountRequested,
+    /// The stored credential of this account is gone; stop offering it.
+    AccountGone(String),
+    AccountsLoaded(Vec<AccountEntry>),
+    AvatarUpdated,
     // mailbox navigation
     MailboxSelected(Mailbox),
     CategorySelected(Category),
@@ -421,11 +444,66 @@ impl Window {
         relm4::spawn(async move {
             match session::restore(oauth, &email).await {
                 Ok(session) => input.emit(WindowInput::SessionReady(session)),
-                Err(error) => input.emit(WindowInput::SessionFailed {
+                Err(error) if matches!(error, AppError::NotSignedIn) => {
                     // First run without a stored token is not an error worth showing.
-                    silent: matches!(error, AppError::NotSignedIn),
+                    input.emit(WindowInput::AccountGone(email));
+                    input.emit(WindowInput::SessionFailed {
+                        silent: true,
+                        message: error.user_message(),
+                    });
+                }
+                Err(error) if error.is_signed_out() => {
+                    // Revoked or expired: the stored credential is gone, so the switcher
+                    // must stop offering this account.
+                    input.emit(WindowInput::AccountGone(email));
+                    input.emit(WindowInput::SessionFailed {
+                        silent: false,
+                        message: error.user_message(),
+                    });
+                }
+                // Anything else (no network, Google unreachable) is not the end of the
+                // session: saved mail stays on screen and the restore is tried again.
+                Err(error) => input.emit(WindowInput::RestoreOffline {
                     message: error.user_message(),
                 }),
+            }
+        });
+    }
+
+    /// Reads the saved thumbnails of every known account (off the UI thread) and hands the
+    /// switcher its entries.
+    fn load_accounts(&self, sender: &ComponentSender<Self>) {
+        let emails = self.config.accounts.clone();
+        let input = Self::input(sender);
+        relm4::spawn(async move {
+            let entries = tokio::task::spawn_blocking(move || {
+                let thumbs = crate::services::avatar::stored_thumbnails(&emails);
+                emails
+                    .iter()
+                    .zip(thumbs)
+                    .map(|(email, png)| AccountEntry::new(email, png))
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            input.emit(WindowInput::AccountsLoaded(entries));
+        });
+    }
+
+    /// Makes sure the signed-in account has a recent 64x64 profile thumbnail.
+    fn refresh_avatar(&self, sender: &ComponentSender<Self>) {
+        if !self.config.profile_photos {
+            return;
+        }
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let input = Self::input(sender);
+        relm4::spawn(async move {
+            if crate::services::avatar::refresh(&session.client, &session.account.email_address)
+                .await
+            {
+                input.emit(WindowInput::AvatarUpdated);
             }
         });
     }
@@ -492,12 +570,19 @@ impl Window {
         }
     }
 
-    /// Forgets the in-memory session and returns to the sign-in page.
-    fn clear_session(&mut self, state: SignInState, wipe_cache: bool) {
+    /// Forgets the in-memory session and returns to the sign-in page. `forget_contacts`
+    /// also deletes the account's saved recipient suggestions (sign-out, expiry); switching
+    /// to another account keeps them for when the person comes back.
+    fn clear_session(&mut self, state: SignInState, wipe_cache: bool, forget_contacts: bool) {
         // Consent and decoded remote/inline image textures are scoped to the current
         // authenticated account and must not survive sign-out or token expiry.
         crate::mail::html::images::forget_all();
         let previous_session = self.session.take();
+        let previous_email = previous_session
+            .as_ref()
+            .map(|session| session.account.email_address.clone());
+        self.preview_email = None;
+        self.keep_preview = false;
         if wipe_cache {
             if let Some(session) = previous_session {
                 relm4::spawn(session::wipe_cache(session));
@@ -517,7 +602,11 @@ impl Window {
         for composer in self.composers.drain(..) {
             composer.controller.widget().destroy();
         }
-        store::delete(&Config::contacts_path());
+        if forget_contacts {
+            if let Some(email) = &previous_email {
+                store::delete(&Config::contacts_path_for(email));
+            }
+        }
         *self.contacts.borrow_mut() = Contacts::default();
         self.identities.clear();
         self.shown = None;
@@ -628,7 +717,12 @@ impl Window {
         if !quiet {
             self.view_id += 1;
             self.cancel_loading();
-            self.inbox.emit(InboxInput::SetLoading);
+            // The saved mail that was already on screen before the session came up stays
+            // (it is replaced in place as Gmail's answer arrives); any other new view starts
+            // from the spinner.
+            if !std::mem::take(&mut self.keep_preview) {
+                self.inbox.emit(InboxInput::SetLoading);
+            }
         }
         let refresh = quiet && !was_loading;
 
@@ -1435,7 +1529,7 @@ impl Window {
         let snapshot = self.snoozes.clone();
         relm4::spawn(async move {
             let result = tokio::task::spawn_blocking(move || {
-                store::save_snoozes(&Config::snooze_path(), &snapshot)
+                store::save_snoozes(&Config::snooze_path_for(&snapshot.account), &snapshot)
             })
             .await;
             if !matches!(result, Ok(Ok(()))) {
@@ -1645,9 +1739,10 @@ impl Window {
 /// Writes the contacts file off the UI thread; failures only cost completion data.
 fn save_contacts(snapshot: Contacts) {
     relm4::spawn(async move {
-        let result =
-            tokio::task::spawn_blocking(move || store::save(&Config::contacts_path(), &snapshot))
-                .await;
+        let result = tokio::task::spawn_blocking(move || {
+            store::save(&Config::contacts_path_for(&snapshot.account), &snapshot)
+        })
+        .await;
         if !matches!(result, Ok(Ok(()))) {
             tracing::debug!("could not save the contacts file");
         }
@@ -1699,6 +1794,7 @@ impl SimpleComponent for Window {
                     SignInOutput::CancelSetup => WindowInput::OAuthSetupCancelled,
                     SignInOutput::ForgetClient => WindowInput::OAuthForgetRequested,
                     SignInOutput::OpenConsole => WindowInput::OpenConsole,
+                    SignInOutput::UseAccount(email) => WindowInput::SwitchAccount(email),
                 });
 
         let header = Header::builder()
@@ -1712,6 +1808,8 @@ impl SimpleComponent for Window {
                 HeaderOutput::OpenShortcuts => WindowInput::OpenShortcuts,
                 HeaderOutput::Quit => WindowInput::Quit,
                 HeaderOutput::SignOut => WindowInput::SignOutRequested,
+                HeaderOutput::SwitchAccount(email) => WindowInput::SwitchAccount(email),
+                HeaderOutput::AddAccount => WindowInput::AddAccountRequested,
             });
 
         let sidebar = Sidebar::builder()
@@ -1911,6 +2009,8 @@ impl SimpleComponent for Window {
             config,
             oauth: None,
             session: None,
+            preview_email: None,
+            keep_preview: false,
             mailbox,
             category: Category::Primary,
             query: None,
@@ -1997,11 +2097,33 @@ impl SimpleComponent for Window {
                     }
                 }
                 self.oauth = resolved.client.clone();
+                // An account from before the switcher existed becomes the first entry.
+                if let Some(email) = self.config.account.clone() {
+                    self.config.remember_account(&email);
+                }
+                self.load_accounts(&sender);
                 match (resolved.client, self.config.account.clone()) {
                     (Some(oauth), Some(email)) => {
                         self.signin.emit(SignInInput::SetState(SignInState::Busy(
                             "Restoring your session…".to_owned(),
                         )));
+                        // Offline first: what is already on disk goes on screen now, long
+                        // before the sign-in handshake with Google has finished.
+                        {
+                            let (input, key) = (Self::input(&sender), self.view_key());
+                            let keep_n = self.config.sync.clamped_max_cached_messages();
+                            let preview_email = email.clone();
+                            relm4::spawn(async move {
+                                if let Some(page) =
+                                    session::cached_preview(&preview_email, &key, keep_n).await
+                                {
+                                    input.emit(WindowInput::OfflinePreview {
+                                        email: preview_email,
+                                        page,
+                                    });
+                                }
+                            });
+                        }
                         Self::start_restore(email, oauth, &sender);
                     }
                     (Some(_), None) => self.signin.emit(SignInInput::SetState(SignInState::Idle)),
@@ -2082,15 +2204,42 @@ impl SimpleComponent for Window {
             }
             WindowInput::OpenUrl(url) => self.open_in_browser(&url),
             WindowInput::SessionReady(session) => {
-                self.config.account = Some(session.account.email_address.clone());
+                let email = session.account.email_address.clone();
+                self.config.account = Some(email.clone());
+                self.config.remember_account(&email);
                 self.persist();
+                // The saved mail already on screen (see `OfflinePreview`) stays until the
+                // first load of this session replaces it, instead of blinking away.
+                self.keep_preview = self
+                    .preview_email
+                    .take()
+                    .is_some_and(|shown| shown.eq_ignore_ascii_case(&email));
                 self.header
                     .emit(HeaderInput::SetAccount(Some(session.account.clone())));
                 self.history_id = session.history_id.clone();
-                *self.contacts.borrow_mut() =
-                    store::load(&Config::contacts_path(), &session.account.email_address);
-                self.snoozes =
-                    store::load_snoozes(&Config::snooze_path(), &session.account.email_address);
+                // Each account has its own files; an older single-account file is only a
+                // fallback for an account that has none yet.
+                *self.contacts.borrow_mut() = {
+                    let own = store::load(&Config::contacts_path_for(&email), &email);
+                    if own.is_empty() {
+                        store::load(&Config::contacts_path(), &email)
+                    } else {
+                        own
+                    }
+                };
+                self.snoozes = {
+                    let own = store::load_snoozes(&Config::snooze_path_for(&email), &email);
+                    if own.is_empty() {
+                        store::load_snoozes(&Config::snooze_path(), &email)
+                    } else {
+                        own
+                    }
+                };
+                {
+                    // Apply the database size cap from Settings to this account's cache.
+                    let (db, limit_mb) = (session.db.clone(), self.config.sync.clamped_max_db_mb());
+                    relm4::spawn(async move { db.apply_limit_mb(limit_mb).await });
+                }
                 {
                     let (client, input) = (session.client.clone(), Self::input(&sender));
                     relm4::spawn(async move {
@@ -2107,6 +2256,8 @@ impl SimpleComponent for Window {
                 self.check_notifications(&sender);
                 self.load_labels(&sender);
                 self.reload(&sender);
+                self.load_accounts(&sender);
+                self.refresh_avatar(&sender);
             }
             WindowInput::SessionFailed { message, silent } => {
                 let state = if silent {
@@ -2114,17 +2265,139 @@ impl SimpleComponent for Window {
                 } else {
                     SignInState::Failed(message)
                 };
+                // The saved mail shown while restoring belonged to a session that will not
+                // come back; the sign-in page takes over again.
+                self.preview_email = None;
                 self.signin.emit(SignInInput::SetState(state));
             }
             WindowInput::SessionExpired(message) => {
-                self.clear_session(SignInState::Failed(message), true);
+                self.clear_session(SignInState::Failed(message), true, true);
             }
             WindowInput::SignOutRequested => {
+                let mut signed_out = None;
                 if let Some(session) = self.session.clone() {
+                    signed_out = Some(session.account.email_address.clone());
                     relm4::spawn(session::sign_out(session));
                 }
-                self.clear_session(SignInState::Idle, false);
+                self.clear_session(SignInState::Idle, false, true);
+                if let Some(email) = signed_out {
+                    self.config.forget_account(&email);
+                    let gone = email.clone();
+                    relm4::spawn(async move {
+                        let _ = tokio::task::spawn_blocking(move || {
+                            crate::db::profiles::delete_avatar(&gone)
+                        })
+                        .await;
+                    });
+                }
+                // Another account is still signed in: continue with it.
+                match (self.config.accounts.first().cloned(), self.oauth.clone()) {
+                    (Some(next), Some(oauth)) => {
+                        self.config.account = Some(next.clone());
+                        self.signin.emit(SignInInput::SetState(SignInState::Busy(
+                            format!("Switching to {next}…"),
+                        )));
+                        Self::start_restore(next, oauth, &sender);
+                    }
+                    _ => {}
+                }
+                self.persist();
+                self.load_accounts(&sender);
             }
+
+            // ---- offline-first start-up ----
+            WindowInput::OfflinePreview { email, page } => {
+                // Only while the real session is not there yet, and only for the account
+                // that is being restored.
+                let wanted = self
+                    .config
+                    .account
+                    .as_deref()
+                    .is_some_and(|account| account.eq_ignore_ascii_case(&email));
+                if self.session.is_none() && self.preview_email.is_none() && wanted {
+                    self.preview_email = Some(email.clone());
+                    self.header
+                        .emit(HeaderInput::SetAccount(Some(Account::from_email(&email))));
+                    self.inbox.emit(InboxInput::ShowPage(page));
+                }
+            }
+            WindowInput::RestoreOffline { message } => {
+                if self.preview_email.is_some() {
+                    // Saved mail is on screen: stay there, say why nothing is new, and try
+                    // again in a little while.
+                    tracing::info!(%message, "session restore failed; will retry");
+                    self.toast("You're offline — showing saved mail");
+                    let input = Self::input(&sender);
+                    relm4::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(20)).await;
+                        input.emit(WindowInput::RetryRestore);
+                    });
+                } else {
+                    self.signin
+                        .emit(SignInInput::SetState(SignInState::Failed(message)));
+                }
+            }
+            WindowInput::RetryRestore => {
+                // Still waiting for a session, still showing saved mail.
+                if self.session.is_none() && self.preview_email.is_some() {
+                    if let (Some(oauth), Some(email)) =
+                        (self.oauth.clone(), self.config.account.clone())
+                    {
+                        Self::start_restore(email, oauth, &sender);
+                    }
+                }
+            }
+
+            // ---- accounts ----
+            WindowInput::SwitchAccount(email) => {
+                let current = self.session.as_ref().map(|s| s.account.email_address.clone());
+                if current.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&email)) {
+                    return;
+                }
+                let Some(oauth) = self.oauth.clone() else {
+                    return;
+                };
+                if !self.composers.is_empty() {
+                    // Switching closes compose windows; never throw away a draft silently.
+                    self.toast("Finish or close your open compose windows before switching accounts");
+                    return;
+                }
+                self.close_thread();
+                self.clear_session(
+                    SignInState::Busy(format!("Switching to {email}…")),
+                    false,
+                    false,
+                );
+                self.config.account = Some(email.clone());
+                self.persist();
+                Self::start_restore(email, oauth, &sender);
+            }
+            WindowInput::AddAccountRequested => {
+                if !self.composers.is_empty() {
+                    self.toast("Finish or close your open compose windows first");
+                    return;
+                }
+                // Back to the sign-in page, but the current account stays the one that is
+                // restored at the next start: adding is optional and can be abandoned.
+                let previous = self.config.account.clone();
+                self.close_thread();
+                self.clear_session(SignInState::Idle, false, false);
+                self.config.account = previous;
+                self.persist();
+                self.load_accounts(&sender);
+            }
+            WindowInput::AccountGone(email) => {
+                self.config.forget_account(&email);
+                self.persist();
+                self.load_accounts(&sender);
+            }
+            WindowInput::AccountsLoaded(entries) => {
+                let current = self.config.account.clone();
+                let emails: Vec<String> = entries.iter().map(|e| e.email.clone()).collect();
+                self.signin.emit(SignInInput::SetAccounts(emails));
+                self.header.emit(HeaderInput::SetAccounts { current, accounts: entries });
+            }
+            WindowInput::AvatarUpdated => self.load_accounts(&sender),
 
             // ---- navigation ----
             WindowInput::MailboxSelected(mailbox) => {
@@ -2436,7 +2709,7 @@ impl SimpleComponent for Window {
             WindowInput::SendFinished { job_id, result } => match result {
                 SendResult::Sent => self.send_succeeded(job_id, &sender),
                 SendResult::NotSent(error) if error.is_signed_out() => {
-                    self.clear_session(SignInState::Failed(error.user_message()), true);
+                    self.clear_session(SignInState::Failed(error.user_message()), true, true);
                 }
                 SendResult::NotSent(error) => {
                     self.send_failed(job_id, &error.user_message(), &sender)
@@ -2677,6 +2950,23 @@ impl SimpleComponent for Window {
                     self.persist();
                     self.reload(&sender);
                 }
+                SettingsOutput::DbLimit(megabytes) => {
+                    self.config.sync.max_db_mb = megabytes.min(crate::config::MAX_DB_MB_LIMIT);
+                    self.persist();
+                    // Applied at once: if the database is already over the new cap, random
+                    // older conversations are dropped now.
+                    if let Some(session) = self.session.clone() {
+                        let limit_mb = self.config.sync.clamped_max_db_mb();
+                        relm4::spawn(async move { session.db.apply_limit_mb(limit_mb).await });
+                    }
+                }
+                SettingsOutput::ProfilePhotos(on) => {
+                    self.config.profile_photos = on;
+                    self.persist();
+                    if on {
+                        self.refresh_avatar(&sender);
+                    }
+                }
                 SettingsOutput::Notifications(settings) => {
                     self.config.notifications = settings;
                     self.persist();
@@ -2778,7 +3068,11 @@ impl SimpleComponent for Window {
             } => {
                 self.waking = false;
                 if signed_out {
-                    self.clear_session(SignInState::Failed(failure.unwrap_or_default()), true);
+                    self.clear_session(
+                        SignInState::Failed(failure.unwrap_or_default()),
+                        true,
+                        true,
+                    );
                     return;
                 }
                 if let Some(message) = &failure {
@@ -2848,13 +3142,12 @@ impl SimpleComponent for Window {
     }
 
     fn update_view(&self, widgets: &mut Self::Widgets, _sender: ComponentSender<Self>) {
+        // The mailbox is shown for a live session and also for the saved mail of an account
+        // that is still being restored (or cannot be reached because the computer is offline).
+        let mailbox_visible = self.session.is_some() || self.preview_email.is_some();
         widgets
             .pages
-            .set_visible_child_name(if self.session.is_some() {
-                "mail"
-            } else {
-                "signin"
-            });
+            .set_visible_child_name(if mailbox_visible { "mail" } else { "signin" });
         self.shortcuts_active.set(self.session.is_some());
 
         // Reading pane: list and conversation share the window, or take turns.

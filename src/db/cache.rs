@@ -2,6 +2,8 @@
 //! synchronous `rusqlite` code meant to run inside [`super::CacheDb::run`]; nothing in
 //! this module is async or touches the network.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
@@ -146,8 +148,8 @@ fn upsert_thread(conn: &Connection, thread: &ThreadSummary, now: i64) -> rusqlit
     conn.execute(
         "INSERT INTO threads
             (id, subject, snippet, participants, last_message_at, message_count,
-             unread, starred, label_ids, snoozed_until, cached_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             unread, starred, label_ids, snoozed_until, cached_at, has_attachment)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(id) DO UPDATE SET
             subject = excluded.subject,
             snippet = excluded.snippet,
@@ -158,7 +160,8 @@ fn upsert_thread(conn: &Connection, thread: &ThreadSummary, now: i64) -> rusqlit
             starred = excluded.starred,
             label_ids = excluded.label_ids,
             snoozed_until = excluded.snoozed_until,
-            cached_at = excluded.cached_at",
+            cached_at = excluded.cached_at,
+            has_attachment = excluded.has_attachment",
         params![
             thread.id.as_str(),
             thread.subject,
@@ -171,19 +174,99 @@ fn upsert_thread(conn: &Connection, thread: &ThreadSummary, now: i64) -> rusqlit
             label_ids,
             thread.snoozed_until.map(to_secs),
             now,
+            thread.has_attachment as i64,
         ],
     )?;
     Ok(())
 }
 
+// ---- versions: "do I already have this conversation exactly as Gmail has it?" -----------
+
+/// The Gmail `historyId` stored for each of `ids` that has one. An id that is missing from
+/// the result is either not cached at all or was cached before versions existed; both mean
+/// "fetch it".
+pub fn thread_versions(conn: &Connection, ids: &[String]) -> Result<HashMap<String, String>> {
+    let mut found = HashMap::with_capacity(ids.len());
+    let mut stmt = conn.prepare("SELECT history_id FROM threads WHERE id = ?1")?;
+    for id in ids {
+        let version: Option<Option<String>> = stmt
+            .query_row(params![id], |row| row.get::<_, Option<String>>(0))
+            .optional()?;
+        if let Some(Some(version)) = version {
+            found.insert(id.clone(), version);
+        }
+    }
+    Ok(found)
+}
+
+/// Remembers the version Gmail reported for conversations that were just stored.
+pub fn store_versions(conn: &Connection, versions: &[(String, String)]) -> Result<()> {
+    if versions.is_empty() {
+        return Ok(());
+    }
+    let mut stmt = conn.prepare("UPDATE threads SET history_id = ?2 WHERE id = ?1")?;
+    for (id, version) in versions {
+        stmt.execute(params![id, version])?;
+    }
+    Ok(())
+}
+
+// ---- size cap --------------------------------------------------------------------------
+
+/// Rows written within this many seconds are never evicted, so a write that pushes the
+/// database over its cap cannot immediately delete what it just stored.
+const RECENT_SECS: i64 = 10;
+/// How many random conversations one eviction round removes.
+const EVICT_BATCH: i64 = 25;
+/// Upper bound on rounds per call, so a tiny cap can never turn into a long loop.
+const EVICT_ROUNDS: usize = 40;
+
+/// Size of the database in bytes: page count times page size. With `auto_vacuum` on (see
+/// `CacheDb::open`) freed pages are given back to the file, so this is the real file size.
+pub fn size_bytes(conn: &Connection) -> Result<u64> {
+    let pages: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
+    let page_size: i64 = conn.pragma_query_value(None, "page_size", |row| row.get(0))?;
+    Ok((pages.max(0) as u64).saturating_mul(page_size.max(0) as u64))
+}
+
+/// Keeps the database at or below `max_bytes` (`0` = no limit).
+///
+/// Deliberately crude: while the file is too big, delete a handful of *random*
+/// conversations that were not written in the last few seconds (their messages, bodies and
+/// list memberships go with them through the foreign keys), hand the freed pages back, and
+/// look again. There is no ranking and no arithmetic about how much to remove; the next
+/// time the person opens a view, whatever was dropped is simply fetched again.
+pub fn enforce_size_limit(conn: &Connection, max_bytes: u64) -> Result<()> {
+    if max_bytes == 0 {
+        return Ok(());
+    }
+    let protect_from = now_secs() - RECENT_SECS;
+    for _ in 0..EVICT_ROUNDS {
+        if size_bytes(conn)? <= max_bytes {
+            break;
+        }
+        let removed = conn.execute(
+            "DELETE FROM threads WHERE id IN (
+                 SELECT id FROM threads WHERE cached_at < ?1 ORDER BY RANDOM() LIMIT ?2)",
+            params![protect_from, EVICT_BATCH],
+        )?;
+        if removed == 0 {
+            break; // nothing old enough left to drop
+        }
+        // `incremental_vacuum` frees one page per step, so it has to be stepped to the end.
+        let mut vacuum = conn.prepare("PRAGMA incremental_vacuum")?;
+        let mut rows = vacuum.query([])?;
+        while rows.next()?.is_some() {}
+    }
+    Ok(())
+}
+
 /// The cached rows of `view_key`, newest-rank-first, immediately available at startup
-/// before the network sync that follows has to finish. `has_attachment` is not stored
-/// (M6 does not cache per-thread attachment presence yet) and is always reported `false`
-/// here; the background sync's `ThreadPage` from Gmail still carries the real value.
+/// before the network sync that follows has to finish.
 pub fn cached_page(conn: &Connection, view_key: &str, limit: u32) -> Result<ThreadPage> {
     let mut stmt = conn.prepare(
         "SELECT t.id, t.subject, t.snippet, t.participants, t.last_message_at, t.message_count,
-                t.unread, t.starred, t.label_ids, t.snoozed_until
+                t.unread, t.starred, t.label_ids, t.snoozed_until, t.has_attachment
          FROM cached_threads c JOIN threads t ON t.id = c.thread_id
          WHERE c.view_key = ?1
          ORDER BY c.rank ASC
@@ -199,6 +282,7 @@ pub fn cached_page(conn: &Connection, view_key: &str, limit: u32) -> Result<Thre
         total_estimate: total,
         next_page_token: None,
         seen: Vec::new(),
+        from_cache: true,
     })
 }
 
@@ -215,7 +299,7 @@ fn row_to_summary(row: &rusqlite::Row) -> rusqlite::Result<ThreadSummary> {
         message_count: row.get(5)?,
         unread: row.get::<_, i64>(6)? != 0,
         starred: row.get::<_, i64>(7)? != 0,
-        has_attachment: false,
+        has_attachment: row.get::<_, i64>(10)? != 0,
         label_ids: serde_json::from_str::<Vec<String>>(&label_ids)
             .unwrap_or_default()
             .into_iter()

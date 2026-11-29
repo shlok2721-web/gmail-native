@@ -144,6 +144,9 @@ fn append_run(text: &str, style: &Computed, link: Option<&str>, out: &mut String
         let href = glib::markup_escape_text(href);
         out.push_str("<a href=\"");
         out.push_str(href.as_str());
+        // `title` is the hover tooltip: the destination is revealed before any click.
+        out.push_str("\" title=\"");
+        out.push_str(href.as_str());
         out.push_str("\">");
     }
     let attrs = pango_attrs(style);
@@ -256,6 +259,88 @@ fn connect_safe_links(label: &gtk::Label) {
     });
 }
 
+/// Plain text of an anchor's content. `false` when it holds an image or a block element,
+/// which cannot become a text button.
+fn plain_text(nodes: &[Node], out: &mut String) -> bool {
+    for node in nodes {
+        match node {
+            Node::Text(text) => {
+                out.push_str(&clean_text(text, false));
+                out.push(' ');
+            }
+            Node::Element {
+                tag,
+                children,
+                ..
+            } => {
+                if tag == "img" || is_block(tag) {
+                    return false;
+                }
+                if tag != "br" && !plain_text(children, out) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// The label of the button an `<a>` should become, or `None` to keep it an inline link.
+/// A link turns into a button when it stands alone on its line (nothing but whitespace or
+/// line breaks around it), or when the sender styled it as one (background colour,
+/// `btn`/`button` class, `role="button"`). A link inside running text stays a link.
+fn button_label(
+    attrs: &[(String, String)],
+    children: &[Node],
+    nodes: &[Node],
+    index: usize,
+    inherited: &Computed,
+) -> Option<String> {
+    let mut text = String::new();
+    if !plain_text(children, &mut text) {
+        return None;
+    }
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() || text.chars().count() > 60 {
+        return None;
+    }
+    let styled = inherited.child("a", attrs).background.is_some()
+        || attr(attrs, "role").is_some_and(|r| r.eq_ignore_ascii_case("button"))
+        || attr(attrs, "class").is_some_and(|c| {
+            let c = c.to_ascii_lowercase();
+            c.contains("btn") || c.contains("button")
+        });
+    let alone = nodes.iter().enumerate().all(|(i, node)| {
+        i == index
+            || match node {
+                Node::Text(text) => text.trim().is_empty(),
+                Node::Element { tag, .. } => tag == "br",
+            }
+    });
+    (styled || alone).then_some(text)
+}
+
+/// A centred button on its own line; hovering shows the destination.
+fn append_link_button(label: &str, href: &str, parent: &gtk::Box) {
+    let text = gtk::Label::new(Some(label));
+    text.set_wrap(true);
+    text.set_justify(gtk::Justification::Center);
+    text.set_max_width_chars(40);
+    let button = gtk::Button::new();
+    button.set_child(Some(&text));
+    button.add_css_class("gm-link-button");
+    button.set_halign(gtk::Align::Center);
+    button.set_tooltip_text(Some(href));
+    let href = href.to_owned();
+    button.connect_clicked(move |_| {
+        if let Err(error) = gio::AppInfo::launch_default_for_uri(&href, gio::AppLaunchContext::NONE)
+        {
+            tracing::debug!(%error, "could not open an email link");
+        }
+    });
+    parent.append(&button);
+}
+
 fn is_block(tag: &str) -> bool {
     matches!(
         tag,
@@ -363,7 +448,7 @@ fn render_flow(
     context: &mut RenderContext<'_>,
 ) {
     let mut inline = InlineBuffer::default();
-    for node in nodes {
+    for (index, node) in nodes.iter().enumerate() {
         if !context.within_budget() {
             break;
         }
@@ -377,6 +462,16 @@ fn render_flow(
                 if matches!(tag.as_str(), "html" | "head" | "body") {
                     render_flow(children, parent, inherited, link, preformatted, context);
                     continue;
+                }
+                if tag == "a" && link.is_none() && !preformatted {
+                    if let Some(href) = attr(attrs, "href").and_then(safe_link) {
+                        if let Some(label) = button_label(attrs, children, nodes, index, inherited)
+                        {
+                            inline.flush(parent, inherited.align.as_deref(), preformatted);
+                            append_link_button(&label, &href, parent);
+                            continue;
+                        }
+                    }
                 }
                 if tag == "br" {
                     inline.push_break();

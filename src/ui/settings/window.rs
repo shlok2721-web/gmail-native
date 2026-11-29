@@ -42,6 +42,9 @@ pub enum SettingsOutput {
     Tab { category: Category, enabled: bool },
     UndoDelay(u32),
     CacheSize(u32),
+    /// Database size cap in megabytes (0 = unlimited).
+    DbLimit(u32),
+    ProfilePhotos(bool),
     PollInterval(u32),
     Notifications(NotifySettings),
     Background(bool),
@@ -256,6 +259,32 @@ impl SimpleComponent for SettingsWindow {
                 let sender = sender.clone();
                 move |count| {
                     let _ = sender.output(SettingsOutput::CacheSize(count));
+                }
+            },
+        ));
+        // Disk budget for the whole cache. Over it, random older conversations are dropped.
+        let limit = adw::SpinRow::with_range(0.0, f64::from(crate::config::MAX_DB_MB_LIMIT), 1.0);
+        limit.set_title("Cache size limit (MB)");
+        limit.set_subtitle(
+            "0 means no limit. When the cache grows past this, random older conversations are \
+             removed to make room for new mail.",
+        );
+        limit.set_value(f64::from(config.sync.clamped_max_db_mb()));
+        {
+            let sender = sender.clone();
+            limit.connect_value_notify(move |row| {
+                let _ = sender.output(SettingsOutput::DbLimit(row.value().max(0.0) as u32));
+            });
+        }
+        cache.add(&limit);
+        cache.add(&switch_row(
+            "Show profile photos",
+            Some("Downloads 64×64 thumbnails of your account photo for the account menu. Needs a fresh sign-in to grant photo access."),
+            config.profile_photos,
+            {
+                let sender = sender.clone();
+                move |on| {
+                    let _ = sender.output(SettingsOutput::ProfilePhotos(on));
                 }
             },
         ));

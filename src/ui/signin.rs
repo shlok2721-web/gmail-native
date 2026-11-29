@@ -14,6 +14,8 @@ use crate::ui::icons::Icon;
 
 pub struct SignIn {
     state: SignInState,
+    /// Accounts already signed in on this computer; one click re-opens them.
+    accounts: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +35,8 @@ pub enum SignInState {
 #[derive(Debug)]
 pub enum SignInInput {
     SetState(SignInState),
+    /// The emails of the saved accounts, offered as "continue as" buttons.
+    SetAccounts(Vec<String>),
 }
 
 #[derive(Debug)]
@@ -48,9 +52,12 @@ pub enum SignInOutput {
     ForgetClient,
     /// Open the Google Cloud Console credentials page in the browser.
     OpenConsole,
+    /// Continue with an account that is already saved (no new browser consent).
+    UseAccount(String),
 }
 
 pub struct SignInWidgets {
+    saved: gtk::Box,
     page: adw::StatusPage,
     sign_in: gtk::Button,
     change_client: gtk::Button,
@@ -202,8 +209,14 @@ impl SimpleComponent for SignIn {
         form.append(&actions);
         let clamp = adw::Clamp::builder().maximum_size(460).child(&form).build();
 
+        // Saved accounts, filled by `update_view`.
+        let saved = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        saved.set_halign(gtk::Align::Center);
+        saved.set_visible(false);
+
         let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
         content.set_halign(gtk::Align::Fill);
+        content.append(&saved);
         content.append(&sign_in);
         content.append(&change_client);
         content.append(&clamp);
@@ -216,6 +229,7 @@ impl SimpleComponent for SignIn {
         root.set_content(Some(&page));
 
         let widgets = SignInWidgets {
+            saved,
             page,
             sign_in,
             change_client,
@@ -228,7 +242,10 @@ impl SimpleComponent for SignIn {
         };
         apply(&widgets, &state);
         ComponentParts {
-            model: SignIn { state },
+            model: SignIn {
+                state,
+                accounts: Vec::new(),
+            },
             widgets,
         }
     }
@@ -236,11 +253,30 @@ impl SimpleComponent for SignIn {
     fn update(&mut self, message: Self::Input, _sender: ComponentSender<Self>) {
         match message {
             SignInInput::SetState(state) => self.state = state,
+            SignInInput::SetAccounts(accounts) => self.accounts = accounts,
         }
     }
 
-    fn update_view(&self, widgets: &mut Self::Widgets, _sender: ComponentSender<Self>) {
+    fn update_view(&self, widgets: &mut Self::Widgets, sender: ComponentSender<Self>) {
         apply(widgets, &self.state);
+
+        // Saved accounts are only offered while the page is idle (or after a failure).
+        while let Some(child) = widgets.saved.first_child() {
+            widgets.saved.remove(&child);
+        }
+        let idle = matches!(self.state, SignInState::Idle | SignInState::Failed(_));
+        widgets.saved.set_visible(idle && !self.accounts.is_empty());
+        if idle {
+            for email in &self.accounts {
+                let button = gtk::Button::with_label(&format!("Continue as {email}"));
+                button.add_css_class("pill");
+                let (sender, email) = (sender.clone(), email.clone());
+                button.connect_clicked(move |_| {
+                    let _ = sender.output(SignInOutput::UseAccount(email.clone()));
+                });
+                widgets.saved.append(&button);
+            }
+        }
     }
 }
 

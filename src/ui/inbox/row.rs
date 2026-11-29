@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use chrono::Local;
+use relm4::gtk::glib;
 use relm4::gtk::prelude::*;
 use relm4::typed_view::list::RelmListItem;
 use relm4::{gtk, Sender};
@@ -24,6 +25,9 @@ pub struct ThreadRow {
     /// Selection lives on the item, not the widget, so it survives recycling.
     pub selected: Rc<Cell<bool>>,
     pub inbox: Sender<InboxInput>,
+    /// Set for a row that has just been revealed: the first `bind` plays the fade-in once
+    /// and clears it, so scrolling (which rebinds recycled widgets) never replays it.
+    pub fresh: bool,
 }
 
 impl ThreadRow {
@@ -32,9 +36,21 @@ impl ThreadRow {
             thread,
             selected: Rc::new(Cell::new(false)),
             inbox,
+            fresh: false,
         }
     }
+
+    /// A row that fades in when it first appears.
+    pub fn new_fresh(thread: ThreadSummary, inbox: Sender<InboxInput>) -> Self {
+        let mut row = Self::new(thread, inbox);
+        row.fresh = true;
+        row
+    }
 }
+
+/// CSS class (see `style.css`) that runs the one-off fade-in, and how long it runs.
+const REVEAL_CLASS: &str = "gm-row-reveal";
+const REVEAL_ANIMATION: std::time::Duration = std::time::Duration::from_millis(450);
 
 struct Binding {
     id: ThreadId,
@@ -272,6 +288,17 @@ impl RelmListItem for ThreadRow {
         }));
         toggle_class(&*root, "gm-unread", thread.unread);
 
+        // A freshly revealed row fades in once. The class is taken off again when the
+        // animation is over (and in `unbind`), so a recycled widget never keeps it.
+        root.remove_css_class(REVEAL_CLASS);
+        if std::mem::take(&mut self.fresh) {
+            root.add_css_class(REVEAL_CLASS);
+            let root = root.clone();
+            glib::timeout_add_local_once(REVEAL_ANIMATION, move || {
+                root.remove_css_class(REVEAL_CLASS);
+            });
+        }
+
         // The binding is empty here (cleared by `unbind`), so this does not notify.
         widgets.check.set_active(self.selected.get());
 
@@ -284,7 +311,8 @@ impl RelmListItem for ThreadRow {
         });
     }
 
-    fn unbind(&mut self, widgets: &mut Self::Widgets, _root: &mut Self::Root) {
+    fn unbind(&mut self, widgets: &mut Self::Widgets, root: &mut Self::Root) {
+        root.remove_css_class(REVEAL_CLASS);
         *widgets.binding.borrow_mut() = None;
         widgets.actions.set_visible(false);
         widgets.date.set_visible(true);

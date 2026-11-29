@@ -10,6 +10,7 @@ use crate::gmail::auth::{grants_required_scope, OAuthClient, PendingAuthorizatio
 use crate::gmail::client::{build_http_client, GmailClient};
 use crate::gmail::token_store;
 use crate::models::account::Account;
+use crate::models::thread::ThreadPage;
 use crate::sync;
 
 #[derive(Clone)]
@@ -31,6 +32,23 @@ pub struct Session {
 async fn open_cache_db(email: &str) -> Result<CacheDb> {
     let key = db_key::load_or_create(email).await?;
     CacheDb::open(Config::cache_db_path(email), key).await
+}
+
+/// The first page of `view_key` as it is on disk for `email`, read without any network
+/// access. The window shows it while the sign-in handshake is still running — or cannot
+/// happen at all because the computer is offline — so the mailbox never looks empty.
+/// `None` when there is no cache yet (first run) or it holds nothing for that view.
+pub async fn cached_preview(email: &str, view_key: &str, limit: u32) -> Option<ThreadPage> {
+    if !Config::cache_db_path(email).exists() {
+        return None;
+    }
+    let db = open_cache_db(email).await.ok()?;
+    let view_key = view_key.to_owned();
+    let page = db
+        .run(move |conn| db::cache::cached_page(conn, &view_key, limit))
+        .await
+        .ok()?;
+    (!page.threads.is_empty()).then_some(page)
 }
 
 impl fmt::Debug for Session {

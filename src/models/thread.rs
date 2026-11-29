@@ -81,6 +81,10 @@ pub struct ThreadPage {
     pub next_page_token: Option<String>,
     /// Senders seen while building this page; feeds recipient completion.
     pub seen: Vec<Address>,
+    /// The rows came straight from the local database. The list shows such a page at once
+    /// (it is already on disk, so there is nothing to wait for) instead of revealing the
+    /// rows one by one like it does for rows that were just downloaded.
+    pub from_cache: bool,
 }
 
 impl ThreadPage {

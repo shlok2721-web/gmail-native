@@ -31,6 +31,25 @@ impl Account {
     }
 }
 
+/// One entry of the account switcher: an account that has signed in on this computer.
+#[derive(Debug, Clone)]
+pub struct AccountEntry {
+    pub email: String,
+    pub display_name: String,
+    /// The stored 64x64 PNG thumbnail (see `db::profiles`), if there is one.
+    pub avatar_png: Option<Vec<u8>>,
+}
+
+impl AccountEntry {
+    pub fn new(email: &str, avatar_png: Option<Vec<u8>>) -> Self {
+        Self {
+            email: email.to_owned(),
+            display_name: Account::from_email(email).display_name,
+            avatar_png,
+        }
+    }
+}
+
 /// One "send mail as" identity of the account (`users.settings.sendAs`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendAs {

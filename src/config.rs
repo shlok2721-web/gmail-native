@@ -144,6 +144,9 @@ pub struct SyncSettings {
     /// local SQLite cache never has to hold (or FTS5-index) more rows than this times
     /// the number of views a person actually visits.
     pub max_cached_messages: u32,
+    /// Upper bound for one account's local mail database, in megabytes; `0` = no limit.
+    /// Past it, random older conversations are dropped (see `db::cache::enforce_size_limit`).
+    pub max_db_mb: u32,
 }
 
 impl Default for SyncSettings {
@@ -151,11 +154,20 @@ impl Default for SyncSettings {
         Self {
             max_cached_messages: 30,
             poll_interval_seconds: 60,
+            max_db_mb: 0,
         }
     }
 }
 
+/// Largest cap offered for the database size, in megabytes.
+pub const MAX_DB_MB_LIMIT: u32 = 4096;
+
 impl SyncSettings {
+    /// The cap in megabytes, kept sane for a hand-edited file; `0` stays "unlimited".
+    pub fn clamped_max_db_mb(&self) -> u32 {
+        self.max_db_mb.min(MAX_DB_MB_LIMIT)
+    }
+
     /// A hand-edited config may hold anything; keep it inside a sane range so a typo
     /// cannot make the app try to cache zero or a million conversations.
     pub fn clamped_max_cached_messages(&self) -> u32 {
@@ -226,6 +238,11 @@ pub struct Config {
     /// Email of the last signed-in account. The refresh token itself lives only
     /// in the Secret Service, never in this file.
     pub account: Option<String>,
+    /// Every account that has signed in on this computer (their tokens are in the Secret
+    /// Service); the account switcher lists these.
+    pub accounts: Vec<String>,
+    /// Download each account's Google profile photo (64x64 thumbnail kept locally).
+    pub profile_photos: bool,
     /// Legacy plain-text client (see [`OAuthSettings`]); never serialised any more.
     #[serde(skip_serializing_if = "OAuthSettings::is_empty")]
     pub oauth: OAuthSettings,
@@ -246,6 +263,8 @@ impl Default for Config {
             color_scheme: ColorSchemePref::default(),
             sidebar_visible: true,
             account: None,
+            accounts: Vec::new(),
+            profile_photos: true,
             oauth: OAuthSettings::default(),
             compose: ComposeSettings::default(),
             reading_pane: ReadingPane::default(),
@@ -284,6 +303,18 @@ impl Config {
         })
     }
 
+    /// Adds `email` to the known accounts (case-insensitively, no duplicates).
+    pub fn remember_account(&mut self, email: &str) {
+        if !self.accounts.iter().any(|a| a.eq_ignore_ascii_case(email)) {
+            self.accounts.push(email.to_owned());
+        }
+    }
+
+    /// Removes `email` from the known accounts.
+    pub fn forget_account(&mut self, email: &str) {
+        self.accounts.retain(|a| !a.eq_ignore_ascii_case(email));
+    }
+
     pub fn path() -> PathBuf {
         glib::user_config_dir()
             .join(env!("CARGO_PKG_NAME"))
@@ -300,27 +331,27 @@ impl Config {
             .join("icons")
     }
 
-    /// Local recipient-completion data (addresses seen in the user's mail).
+    /// Legacy single-account contacts file; only read as a fallback when an account has no
+    /// file of its own yet (see [`Self::contacts_path_for`]).
     pub fn contacts_path() -> PathBuf {
         glib::user_data_dir()
             .join(env!("CARGO_PKG_NAME"))
             .join("contacts.json")
     }
 
-    /// Pending snooze wake-ups. Kept across sign-out on purpose: the conversations stay
-    /// archived, and signing back in must still bring them home.
+    /// Legacy single-account snooze file; only read as a fallback (see
+    /// [`Self::snooze_path_for`]). Snoozes are kept across sign-out on purpose: the
+    /// conversations stay archived, and signing back in must still bring them home.
     pub fn snooze_path() -> PathBuf {
         glib::user_data_dir()
             .join(env!("CARGO_PKG_NAME"))
             .join("snoozed.json")
     }
 
-    /// The SQLCipher-encrypted mail cache (`db::open` creates it on first use).
-    /// One database per *account*, so switching accounts never mixes mail, and
-    /// sign-out can delete exactly the right file. `@` cannot appear in a filename, so
-    /// the email is only ever used after this escaping.
-    pub fn cache_db_path(account_email: &str) -> PathBuf {
-        let safe: String = account_email
+    /// An e-mail address made safe to use inside a file name. `@` cannot appear in a
+    /// filename, so an address is only ever used after this escaping.
+    fn safe_file_stem(account_email: &str) -> String {
+        account_email
             .chars()
             .map(|c| {
                 if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
@@ -329,11 +360,41 @@ impl Config {
                     '_'
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    /// The SQLCipher-encrypted mail cache (`db::open` creates it on first use).
+    /// One database per *account*, so switching accounts never mixes mail, and
+    /// sign-out can delete exactly the right file.
+    pub fn cache_db_path(account_email: &str) -> PathBuf {
         glib::user_data_dir()
             .join(env!("CARGO_PKG_NAME"))
             .join("cache")
-            .join(format!("{safe}.sqlite3"))
+            .join(format!("{}.sqlite3", Self::safe_file_stem(account_email)))
+    }
+
+    /// Recipient-completion data of one account. One file per account, so switching
+    /// accounts neither mixes nor overwrites them.
+    pub fn contacts_path_for(account_email: &str) -> PathBuf {
+        glib::user_data_dir()
+            .join(env!("CARGO_PKG_NAME"))
+            .join("accounts")
+            .join(format!("{}.contacts.json", Self::safe_file_stem(account_email)))
+    }
+
+    /// Pending snooze wake-ups of one account (kept across sign-out, see [`Self::snooze_path`]).
+    pub fn snooze_path_for(account_email: &str) -> PathBuf {
+        glib::user_data_dir()
+            .join(env!("CARGO_PKG_NAME"))
+            .join("accounts")
+            .join(format!("{}.snoozed.json", Self::safe_file_stem(account_email)))
+    }
+
+    /// The small shared database of profile-photo thumbnails (see `db::profiles`).
+    pub fn profiles_db_path() -> PathBuf {
+        glib::user_data_dir()
+            .join(env!("CARGO_PKG_NAME"))
+            .join("profiles.sqlite3")
     }
 
     /// Loads the configuration; a missing or broken file yields defaults.

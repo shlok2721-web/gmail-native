@@ -12,10 +12,18 @@
 //! * Actions apply **optimistically**: `Apply` / `ApplyLabels` change or remove rows at once;
 //!   the window reloads the page if the server rejects the change.
 //! * Tabs are rebuilt when the set of enabled categories changes (Settings).
+//! * **Staggered reveal.** Conversations arrive from Gmail three at a time. Rows that are not
+//!   on screen yet are not dropped into the list all at once; they wait in `held` and are
+//!   shown one after another, evenly spaced, so the list seems to fill by itself. The gap is
+//!   the time the previous batches took to arrive divided by the number of rows waiting
+//!   (the new ones plus any left over from before), so a reveal ends about when the next
+//!   batch is due. Rows read from the local database are shown at once, and a row that is
+//!   already on screen is only updated in place, never revealed (or shown) twice.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use relm4::gtk::glib;
@@ -37,6 +45,17 @@ use crate::ui::{action_icon, icon_button, label_picker, snooze};
 /// viewport heights, and the floor for tiny viewports (pixels).
 const LOOKAHEAD_VIEWPORTS: f64 = 1.5;
 const MIN_LOOKAHEAD_PX: f64 = 320.0;
+
+/// Bounds for the gap between two revealed rows.
+const REVEAL_MIN_GAP: Duration = Duration::from_millis(45);
+const REVEAL_MAX_GAP: Duration = Duration::from_millis(260);
+/// How long one batch is assumed to take until it has been measured, and the bounds for
+/// the measured (smoothed) value.
+const DEFAULT_BATCH_WINDOW: Duration = Duration::from_millis(700);
+const MIN_BATCH_WINDOW: Duration = Duration::from_millis(250);
+const MAX_BATCH_WINDOW: Duration = Duration::from_millis(2500);
+/// While this many rows are still waiting to be revealed, no further older mail is requested.
+const MAX_HELD_BEFORE_PAUSE: usize = 6;
 
 /// Whether the viewport is close enough to the end of the list that more should be loading.
 /// A list shorter than the viewport counts as "at the end" so a tall window fills itself.
@@ -109,6 +128,21 @@ pub struct Inbox {
     /// The next page of rows belongs to a new view: start at the top instead of keeping the
     /// scroll position.
     expect_top: bool,
+    /// Rows that are known but not shown yet, in list order; revealed one by one.
+    held: VecDeque<ThreadSummary>,
+    /// Where each row of the latest page belongs (conversation id -> index), so a revealed
+    /// row is inserted at its place and not simply at the end.
+    order: HashMap<String, usize>,
+    /// Bumped whenever the reveal is abandoned, so a timer that was already scheduled
+    /// recognises itself as stale and does nothing.
+    reveal_epoch: u64,
+    reveal_scheduled: bool,
+    /// Gap between two revealed rows for the batch being revealed.
+    reveal_gap: Duration,
+    /// When rows were last queued, to measure how long a batch takes.
+    last_arrival: Option<Instant>,
+    /// Smoothed time between batches.
+    batch_window: Duration,
 }
 
 #[derive(Debug)]
@@ -128,6 +162,8 @@ pub enum InboxInput {
     SetLoadingMore(bool),
     /// The viewport is near the end of the list (internal).
     NearEnd,
+    /// Time to show the next waiting row (internal); carries the epoch it was scheduled in.
+    RevealNext(u64),
     SetLoading,
     SetError(String),
     SetTabsVisible(bool),
@@ -260,6 +296,147 @@ impl Inbox {
         }
     }
 
+    // ---- staggered reveal ------------------------------------------------------------------
+
+    fn displayed_ids(&self) -> HashSet<String> {
+        (0..self.len())
+            .filter_map(|i| self.list.get(i))
+            .map(|item| {
+                let id = item.borrow().thread.id.as_str().to_owned();
+                id
+            })
+            .collect()
+    }
+
+    /// Forgets every row that was waiting and invalidates any timer already scheduled.
+    fn reset_reveal(&mut self) {
+        self.held.clear();
+        self.order.clear();
+        self.reveal_epoch += 1;
+        self.reveal_scheduled = false;
+        self.last_arrival = None;
+    }
+
+    /// Rows were just queued: measure how long a batch takes (smoothed over the last
+    /// ones) and spread everything that is waiting, the new rows and any left over from
+    /// before, evenly over that time.
+    fn note_arrival(&mut self) {
+        let now = Instant::now();
+        if let Some(previous) = self.last_arrival {
+            let blended = (self.batch_window * 2 + now.duration_since(previous)) / 3;
+            self.batch_window = blended.clamp(MIN_BATCH_WINDOW, MAX_BATCH_WINDOW);
+        }
+        self.last_arrival = Some(now);
+        let waiting = self.held.len().max(1) as u32;
+        self.reveal_gap = (self.batch_window / waiting).clamp(REVEAL_MIN_GAP, REVEAL_MAX_GAP);
+    }
+
+    fn schedule_reveal(&mut self, delay: Duration) {
+        if self.reveal_scheduled {
+            return;
+        }
+        self.reveal_scheduled = true;
+        let (input, epoch) = (self.input.clone(), self.reveal_epoch);
+        glib::timeout_add_local_once(delay, move || input.emit(InboxInput::RevealNext(epoch)));
+    }
+
+    /// Shows the next waiting row at its place in the list, then schedules the one after.
+    fn reveal_next(&mut self) {
+        self.reveal_scheduled = false;
+        let Some(thread) = self.held.pop_front() else {
+            return;
+        };
+        let index = self
+            .order
+            .get(thread.id.as_str())
+            .copied()
+            .unwrap_or(usize::MAX);
+        // Its place: after every shown row that belongs before it.
+        let position = (0..self.len())
+            .filter(|&i| {
+                self.list.get(i).is_some_and(|item| {
+                    let at = {
+                        let row = item.borrow();
+                        self.order
+                            .get(row.thread.id.as_str())
+                            .copied()
+                            .unwrap_or(usize::MAX)
+                    };
+                    at < index
+                })
+            })
+            .count() as u32;
+        self.list
+            .insert(position, ThreadRow::new_fresh(thread, self.input.clone()));
+        self.view = View::List;
+        self.refresh_range();
+        if !self.held.is_empty() {
+            self.schedule_reveal(self.reveal_gap);
+        }
+    }
+
+    /// Makes `target` (the whole list, in order) the picture on screen.
+    ///
+    /// Without `stagger` the list is simply brought in line with it. With it, rows that are
+    /// already shown are updated in place (and removed if they are gone), while rows that are
+    /// not shown yet are queued and revealed one by one. Because "already shown" and
+    /// "already queued" are both checked by conversation id, a conversation that is fetched
+    /// again can never appear twice.
+    fn apply_target(&mut self, target: Vec<ThreadSummary>, keep_scroll: bool, stagger: bool) {
+        if !stagger {
+            self.reset_reveal();
+            self.rebuild(target, keep_scroll);
+            return;
+        }
+
+        let was_empty = self.len() == 0;
+        let shown = self.displayed_ids();
+        let queued: HashSet<String> = self
+            .held
+            .iter()
+            .map(|t| t.id.as_str().to_owned())
+            .collect();
+        self.order = target
+            .iter()
+            .enumerate()
+            .map(|(index, t)| (t.id.as_str().to_owned(), index))
+            .collect();
+
+        let mut visible = Vec::new();
+        let mut waiting = VecDeque::new();
+        let mut arrivals = 0usize;
+        for thread in target {
+            if shown.contains(thread.id.as_str()) {
+                visible.push(thread);
+            } else {
+                if !queued.contains(thread.id.as_str()) {
+                    arrivals += 1;
+                }
+                waiting.push_back(thread);
+            }
+        }
+        self.held = waiting;
+
+        // Rows that stay may have changed (read, starred, a new snippet) and rows that left
+        // the page must go; rebuild only when something is actually different, so a refresh
+        // that found nothing new does not touch the list at all.
+        let current = self.rows();
+        let unchanged = current.len() == visible.len()
+            && current.iter().zip(&visible).all(|(a, b)| same_row(a, b));
+        if !unchanged {
+            self.rebuild(visible, keep_scroll);
+        }
+
+        if arrivals > 0 {
+            self.note_arrival();
+        }
+        if !self.held.is_empty() {
+            // The very first rows of an empty list appear at once; the rest follow evenly.
+            let delay = if was_empty { Duration::ZERO } else { self.reveal_gap };
+            self.schedule_reveal(delay);
+        }
+    }
+
     // ---- cursor ------------------------------------------------------------------------
 
     fn cursor(&self) -> Option<u32> {
@@ -334,6 +511,7 @@ impl Inbox {
                 thread: current.thread.clone(),
                 selected: current.selected.clone(),
                 inbox: current.inbox.clone(),
+                fresh: false,
             }
         };
         drop(item);
@@ -716,6 +894,13 @@ impl SimpleComponent for Inbox {
                 loading_more: false,
                 estimate: 0,
                 expect_top: true,
+                held: VecDeque::new(),
+                order: HashMap::new(),
+                reveal_epoch: 0,
+                reveal_scheduled: false,
+                reveal_gap: REVEAL_MAX_GAP,
+                last_arrival: None,
+                batch_window: DEFAULT_BATCH_WINDOW,
             },
             widgets: InboxWidgets {
                 select_all,
@@ -745,24 +930,27 @@ impl SimpleComponent for Inbox {
                     View::List
                 };
                 let keep_scroll = !std::mem::take(&mut self.expect_top);
-                self.rebuild(page.threads, keep_scroll);
+                // Rows read from the database are on screen at once; rows that were just
+                // downloaded are revealed one after another.
+                let stagger = !page.from_cache && !page.threads.is_empty();
+                self.apply_target(page.threads, keep_scroll, stagger);
                 self.refresh_range();
             }
             InboxInput::RefreshPage(page) => {
-                let old = self.rows();
-                let merged = merge_refreshed(page.threads, &old);
-                let unchanged = merged.len() == old.len()
-                    && merged.iter().zip(&old).all(|(a, b)| same_row(a, b));
-                if unchanged {
+                // The local copy is what is on screen already; only Gmail's answer can add
+                // or change anything here.
+                if page.from_cache {
                     return;
                 }
+                let old = self.rows();
+                let merged = merge_refreshed(page.threads, &old);
                 self.estimate = self.estimate.max(page.total_estimate);
                 self.view = if merged.is_empty() {
                     View::Empty
                 } else {
                     View::List
                 };
-                self.rebuild(merged, true);
+                self.apply_target(merged, true, true);
                 self.refresh_range();
             }
             InboxInput::AppendThreads {
@@ -770,19 +958,24 @@ impl SimpleComponent for Inbox {
                 has_more,
                 estimate,
             } => {
-                let existing: HashSet<String> = self
-                    .rows()
-                    .iter()
-                    .map(|t| t.id.as_str().to_owned())
-                    .collect();
-                let input = self.input.clone();
+                // Older conversations: anything already shown or already waiting is skipped.
+                let mut known = self.displayed_ids();
+                known.extend(self.held.iter().map(|t| t.id.as_str().to_owned()));
                 let fresh: Vec<ThreadSummary> = threads
                     .into_iter()
-                    .filter(|t| !existing.contains(t.id.as_str()))
+                    .filter(|t| known.insert(t.id.as_str().to_owned()))
                     .collect();
                 let added = fresh.len();
-                self.list
-                    .extend_from_iter(fresh.into_iter().map(|t| ThreadRow::new(t, input.clone())));
+                let mut next_index = self.order.values().copied().max().map_or(0, |m| m + 1);
+                for thread in fresh {
+                    self.order.insert(thread.id.as_str().to_owned(), next_index);
+                    next_index += 1;
+                    self.held.push_back(thread);
+                }
+                if added > 0 {
+                    self.note_arrival();
+                    self.schedule_reveal(self.reveal_gap);
+                }
                 self.has_more = has_more;
                 self.loading_more = false;
                 if estimate > 0 {
@@ -797,13 +990,23 @@ impl SimpleComponent for Inbox {
             }
             InboxInput::SetLoadingMore(on) => self.loading_more = on,
             InboxInput::NearEnd => {
-                if self.has_more && !self.loading_more && self.view == View::List {
+                if self.has_more
+                    && !self.loading_more
+                    && self.view == View::List
+                    && self.held.len() < MAX_HELD_BEFORE_PAUSE
+                {
                     self.loading_more = true;
                     let _ = sender.output(InboxOutput::LoadMore);
                 }
             }
+            InboxInput::RevealNext(epoch) => {
+                if epoch == self.reveal_epoch {
+                    self.reveal_next();
+                }
+            }
             InboxInput::SetLoading => {
                 // A new view: drop the old rows now so none of them can leak into it.
+                self.reset_reveal();
                 self.view = View::Loading;
                 self.list.clear();
                 self.recount();
@@ -928,6 +1131,7 @@ impl SimpleComponent for Inbox {
             } => {
                 let positions = self.positions_of(&ids);
                 if remove {
+                    self.held.retain(|t| !ids.contains(&t.id));
                     self.remove_rows(&positions);
                 } else {
                     for &position in positions.iter().rev() {
@@ -939,6 +1143,7 @@ impl SimpleComponent for Inbox {
             InboxInput::ApplyLabels { ids, edit, remove } => {
                 let positions = self.positions_of(&ids);
                 if remove {
+                    self.held.retain(|t| !ids.contains(&t.id));
                     self.remove_rows(&positions);
                 } else {
                     for &position in positions.iter().rev() {
