@@ -32,7 +32,7 @@ jobs:
         uses: github/codeql-action/init@v4
         with:
           languages: rust
-          build-mode: manual
+          build-mode: none
 
       - name: Install GTK and build dependencies
         run: |
