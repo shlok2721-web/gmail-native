@@ -1,68 +1,122 @@
-       - name: Perform CodeQL analysis
-         uses: github/codeql-action/analyze@v4
-         with:
-           category: "/language:rust"
-+          output: codeql-results.sarif
-+
-+      - name: Export CodeQL findings as CSV and ZIP
-+        shell: bash
-+        run: |
-+          set -euo pipefail
-+          python3 - <<'PY'
-+          import csv
-+          import json
-+          import zipfile
-+
-+          with open("codeql-results.sarif", encoding="utf-8") as file:
-+              sarif = json.load(file)
-+
-+          with open("codeql-results.csv", "w", newline="", encoding="utf-8") as file:
-+              writer = csv.writer(file)
-+              writer.writerow([
-+                  "ruleId", "level", "message", "file",
-+                  "startLine", "startColumn", "endLine", "endColumn",
-+              ])
-+
-+              for run in sarif.get("runs", []):
-+                  rules = run.get("tool", {}).get("driver", {}).get("rules", [])
-+                  for result in run.get("results", []):
-+                      rule_index = result.get("ruleIndex")
-+                      rule_id = result.get("ruleId", "")
-+                      if not rule_id and isinstance(rule_index, int) and rule_index < len(rules):
-+                          rule_id = rules[rule_index].get("id", "")
-+
-+                      message = result.get("message", {})
-+                      if isinstance(message, dict):
-+                          message = message.get("text", message.get("markdown", ""))
-+
-+                      locations = result.get("locations", [])
-+                      physical = (
-+                          locations[0].get("physicalLocation", {})
-+                          if locations else {}
-+                      )
-+                      artifact = physical.get("artifactLocation", {})
-+                      region = physical.get("region", {})
-+
-+                      writer.writerow([
-+                          rule_id,
-+                          result.get("level", ""),
-+                          message,
-+                          artifact.get("uri", ""),
-+                          region.get("startLine", ""),
-+                          region.get("startColumn", ""),
-+                          region.get("endLine", ""),
-+                          region.get("endColumn", ""),
-+                      ])
-+
-+          with zipfile.ZipFile("codeql-review.zip", "w", zipfile.ZIP_DEFLATED) as archive:
-+              archive.write("codeql-results.csv")
-+              archive.write("codeql-results.sarif")
-+          PY
-+
-+      - name: Upload CodeQL review artifact
-+        uses: actions/upload-artifact@v4
-+        with:
-+          name: codeql-review
-+          path: codeql-review.zip
-+          if-no-files-found: error
-+          retention-days: 30
+name: CodeQL Security Analysis
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  security-events: write
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: rust
+          build-mode: none
+
+      - name: Install GTK and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential \
+            perl \
+            make \
+            pkg-config \
+            libgtk-4-dev \
+            libadwaita-1-dev \
+            libdbus-1-dev
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Rust application for CodeQL
+        run: cargo build --locked --all-targets
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:rust"
+          output: codeql-results.sarif
+
+      - name: Export CodeQL findings as CSV and ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import csv
+          import json
+          import zipfile
+
+          with open("codeql-results.sarif", encoding="utf-8") as file:
+              sarif = json.load(file)
+
+          with open("codeql-results.csv", "w", newline="", encoding="utf-8") as file:
+              writer = csv.writer(file)
+              writer.writerow([
+                  "ruleId", "level", "message", "file",
+                  "startLine", "startColumn", "endLine", "endColumn",
+              ])
+
+              for run in sarif.get("runs", []):
+                  rules = run.get("tool", {}).get("driver", {}).get("rules", [])
+                  for result in run.get("results", []):
+                      rule_index = result.get("ruleIndex")
+                      rule_id = result.get("ruleId", "")
+                      if not rule_id and isinstance(rule_index, int) and rule_index < len(rules):
+                          rule_id = rules[rule_index].get("id", "")
+
+                      message = result.get("message", {})
+                      if isinstance(message, dict):
+                          message = message.get("text", message.get("markdown", ""))
+
+                      locations = result.get("locations", [])
+                      physical = (
+                          locations[0].get("physicalLocation", {})
+                          if locations else {}
+                      )
+                      artifact = physical.get("artifactLocation", {})
+                      region = physical.get("region", {})
+
+                      writer.writerow([
+                          rule_id,
+                          result.get("level", ""),
+                          message,
+                          artifact.get("uri", ""),
+                          region.get("startLine", ""),
+                          region.get("startColumn", ""),
+                          region.get("endLine", ""),
+                          region.get("endColumn", ""),
+                      ])
+
+          with zipfile.ZipFile("codeql-review.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+              archive.write("codeql-results.csv")
+              archive.write("codeql-results.sarif")
+          PY
+
+      - name: Upload CodeQL review artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeql-review
+          path: codeql-review.zip
+          if-no-files-found: error
+          retention-days: 30
