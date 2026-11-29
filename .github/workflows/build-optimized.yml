@@ -19,15 +19,11 @@ jobs:
     name: Format, lint, test and build (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      # RUNNER_TEMP is provided by GitHub Actions as a process environment
-      # variable. Persist the target path for every subsequent step without
-      # relying on the runner context inside a job-level expression.
       - name: Keep Cargo build output outside repository
         shell: bash
         run: |
@@ -55,12 +51,12 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
-      # First formatting pass: fixes existing formatting issues.
-      - name: Automatically format Rust code
+      # Apply automatic source fixes, but do not commit anything until every
+      # verification, test, and release-build step has succeeded.
+      - name: Apply Rust formatting
         run: cargo fmt --all
 
       - name: Apply automatic Clippy fixes
-        continue-on-error: true
         run: |
           cargo clippy \
             --fix \
@@ -69,21 +65,11 @@ jobs:
             --all-targets \
             --all-features
 
-      # Clippy may modify Rust files, so format them again before committing.
-      - name: Reformat after automatic Clippy fixes
+      # Clippy can change source files, so format again afterwards.
+      - name: Reformat after Clippy fixes
         run: cargo fmt --all
 
-      # Persist all tracked Rust source fixes on writable branch runs.
-      # Pull-request builds (especially fork PRs) remain read-only.
-      - name: Commit automatic Rust fixes
-        if: github.event_name != 'pull_request' && github.actor != 'dependabot[bot]'
-        uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: "ci: apply automatic Rust fixes [skip ci]"
-          file_pattern: "**/*.rs"
-
-      # This is now a verification step, not a repair step.
-      - name: Check formatting
+      - name: Verify Rust formatting
         run: cargo fmt --all -- --check
 
       - name: Run strict Clippy checks
@@ -93,15 +79,11 @@ jobs:
             --all-features \
             -- -D warnings
 
-      - name: Compile all targets
-        run: cargo check --all-targets --all-features
-
       - name: Run test suite
         run: cargo test --all-targets --all-features
 
       - name: Build optimized release binary
         run: cargo build --release --locked
-        continue-on-error: false
 
       - name: Assemble build artifact
         run: |
@@ -128,3 +110,13 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+      # Only push auto-fixes on branch pushes / manual runs, never on PRs.
+      # The [skip ci] marker prevents the resulting commit from starting
+      # another build. This step runs last, after all checks and packaging pass.
+      - name: Commit automatic Rust fixes
+        if: github.event_name != 'pull_request' && github.actor != 'dependabot[bot]'
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "ci: apply automatic Rust fixes [skip ci]"
+          file_pattern: "**/*.rs"

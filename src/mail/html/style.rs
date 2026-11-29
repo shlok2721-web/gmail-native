@@ -346,7 +346,7 @@ fn parse_edge<'i, 't>(
 ) -> Result<i32, ParseError<'i, ()>> {
     let token = input.next()?.clone();
     let value = match token {
-        Token::Number { value, .. } if value == 0.0 => 0.0,
+        Token::Number { value: 0.0, .. } => 0.0,
         Token::Dimension { value, ref unit, .. } if value.is_finite() => {
             if unit.eq_ignore_ascii_case("px") {
                 value
