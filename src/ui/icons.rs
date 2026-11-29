@@ -531,9 +531,28 @@ your files are never overwritten or deleted. Delete an .svg/.png to go back to t
 icon. Files that are not valid images are ignored.
 ";
 
+/// The built-in SVG artwork of `icon`, read from the bundled/packaged icon directories
+/// (`data/icons`, `/usr/share/gmail-native/icons`, ...). `None` when no directory has one.
+fn builtin_svg(icon: Icon) -> Option<String> {
+    let name = icon.name();
+    let plain = name.strip_suffix("-symbolic").unwrap_or(name);
+    icon_directories().iter().find_map(|dir| {
+        [name, plain].iter().find_map(|stem| {
+            let path = dir.join(format!("{stem}.svg"));
+            let meta = fs::metadata(&path).ok()?;
+            if !meta.is_file() || meta.len() > MAX_OVERRIDE_BYTES {
+                return None;
+            }
+            fs::read_to_string(path).ok().filter(|text| text.contains("<svg"))
+        })
+    })
+}
+
 /// Create a missing `<IconName>.png.inactive` shell for every icon that has neither an `.svg`
 /// nor a `.png` in `directory`. Existing shells and real files are never touched, so start-up
-/// does not rewrite the user's configuration. Returns how many shells were created.
+/// does not rewrite the user's configuration. A new shell holds the icon's built-in SVG when
+/// one is available (rename it to `<IconName>.svg` to edit it), else a short text note.
+/// Returns how many shells were created.
 pub fn initialize_icon_placeholders(directory: &Path) -> io::Result<usize> {
     fs::create_dir_all(directory)?;
     let readme = directory.join("README.txt");
@@ -550,13 +569,15 @@ pub fn initialize_icon_placeholders(directory: &Path) -> io::Result<usize> {
             continue;
         }
         let inactive = directory.join(format!("{stem}.png.inactive"));
+        let content = builtin_svg(*icon);
+        let content = content.as_deref().map_or(PLACEHOLDER_TEXT, str::as_bytes);
         match OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&inactive)
         {
             Ok(mut file) => {
-                if let Err(error) = file.write_all(PLACEHOLDER_TEXT) {
+                if let Err(error) = file.write_all(content) {
                     let _ = fs::remove_file(&inactive);
                     return Err(error);
                 }
