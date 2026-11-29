@@ -142,6 +142,7 @@ impl Budget {
     }
 
     /// Smoothed write rate in bytes per second (0 until a first window has closed).
+    #[allow(dead_code)]
     pub fn rate(&self) -> f64 {
         self.mean
     }
@@ -163,6 +164,7 @@ impl Budget {
 
     /// File bytes to free when the file is `used` bytes and the limit is `limit` (0 = within
     /// the limit, nothing to do).
+    #[allow(dead_code)]
     pub fn bytes_to_free(&self, used: u64, limit: u64) -> u64 {
         if used <= limit {
             0
@@ -185,6 +187,7 @@ impl Budget {
         self.overhead += ALPHA * (observed - self.overhead);
     }
 
+    #[allow(dead_code)]
     pub fn overhead(&self) -> f64 {
         self.overhead
     }
