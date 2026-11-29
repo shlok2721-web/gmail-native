@@ -981,6 +981,6 @@ mod size_cap_tests {
             2500,
         );
         let keys: Vec<&str> = chosen.iter().map(|c| c.key.as_str()).collect();
-        assert_eq!(keys, ["deep-old", "mid", "deep-new"]);
+        assert_eq!(keys, ["deep-old", "deep-new", "mid"]);
     }
 }

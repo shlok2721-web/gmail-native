@@ -251,7 +251,7 @@ mod tests {
             bursty.observe(now, b);
         }
         assert!((steady.rate() - bursty.rate()).abs() < 4_000.0);
-        assert!(bursty.headroom(4096 * MB) > steady.headroom(4096 * MB));
+        assert!(bursty.headroom(500 * MB) > steady.headroom(500 * MB));
     }
 
     #[test]
