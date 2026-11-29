@@ -2800,6 +2800,12 @@ impl SimpleComponent for Window {
                 if self.is_loading_first_page() {
                     return;
                 }
+                // A slow request may legitimately span several poll intervals while it
+                // backs off. Never abort it just because the timer fired again.
+                if self.sync_task.as_ref().is_some_and(|task| !task.is_finished()) {
+                    return;
+                }
+                self.sync_task = None;
                 let input = Self::input(&sender);
                 if !self.is_snoozed_view() {
                     let category = self.is_inbox_view().then_some(self.category);
@@ -2810,9 +2816,6 @@ impl SimpleComponent for Window {
                         let key = self.view_key();
                         let me = session.account.email_address.clone();
                         let keep_n = self.config.sync.clamped_max_cached_messages();
-                        if let Some(previous) = self.sync_task.take() {
-                            previous.abort();
-                        }
                         self.sync_task = Some(relm4::spawn(async move {
                             let Some(view_history_id) =
                                 sync::stored_view_history_id(&session.db, &key).await
@@ -2858,7 +2861,7 @@ impl SimpleComponent for Window {
                 let Some(history_id) = self.history_id.clone() else {
                     return;
                 };
-                relm4::spawn(async move {
+                self.sync_task = Some(relm4::spawn(async move {
                     match session.client.history_changed(&history_id).await {
                         Ok(check) => input.emit(WindowInput::HistoryChecked {
                             changed: check.changed,
@@ -2871,7 +2874,7 @@ impl SimpleComponent for Window {
                             tracing::debug!(error = %error.user_message(), "history poll failed")
                         }
                     }
-                });
+                }));
             }
             WindowInput::ViewNeedsResync { generation } => {
                 if generation == self.generation {

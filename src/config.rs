@@ -153,7 +153,9 @@ impl Default for SyncSettings {
     fn default() -> Self {
         Self {
             max_cached_messages: 30,
-            poll_interval_seconds: 60,
+            // Gmail history checks are cheap (2 quota units); a 15-second default
+            // noticeably reduces inbox arrival latency without approaching API limits.
+            poll_interval_seconds: 15,
             max_db_mb: 0,
         }
     }
@@ -332,7 +334,7 @@ impl Config {
     /// User icon overrides: `~/.config/gmail-native/icons`. On every start the app drops a
     /// `<IconName>.png.inactive` placeholder here for each icon that has no replacement yet;
     /// saving an `<IconName>.svg` (or `.png`) next to it replaces that icon. See
-    /// `ui::icons::initialize_icon_placeholders`.
+    /// `ui::icons::install_icon_directory`.
     pub fn icons_dir() -> PathBuf {
         glib::user_config_dir()
             .join(env!("CARGO_PKG_NAME"))
@@ -469,5 +471,13 @@ mod tests {
         let mut config = Config::default();
         config.oauth.client_secret = "topsecret".to_owned();
         assert!(!format!("{config:?}").contains("topsecret"));
+    }
+
+    #[test]
+    fn default_mail_polling_uses_the_responsive_interval() {
+        assert_eq!(
+            SyncSettings::default().poll_interval(),
+            std::time::Duration::from_secs(15)
+        );
     }
 }

@@ -112,6 +112,14 @@ struct ApiErrorEnvelope {
 struct ApiErrorBody {
     #[serde(default)]
     message: String,
+    #[serde(default)]
+    errors: Vec<ApiErrorDetail>,
+}
+
+#[derive(Deserialize)]
+struct ApiErrorDetail {
+    #[serde(default)]
+    reason: String,
 }
 
 impl GmailClient {
@@ -278,11 +286,24 @@ impl GmailClient {
 
             let status = response.status();
             if status.is_success() {
-                return response.bytes().await.map_err(|error| RequestFailure {
-                    error: error.into(),
-                    // The status line said "success" but the body never arrived.
-                    ambiguous: spec.policy == RetryPolicy::NoBlindRetry,
-                });
+                match response.bytes().await {
+                    Ok(bytes) => return Ok(bytes),
+                    Err(_)
+                        if spec.policy == RetryPolicy::Idempotent && attempt < MAX_ATTEMPTS =>
+                    {
+                        // A GET can be repeated safely when the response body is truncated
+                        // after a successful status line.
+                        tokio::time::sleep(backoff(attempt, None)).await;
+                        continue;
+                    }
+                    Err(error) => {
+                        return Err(if spec.policy == RetryPolicy::NoBlindRetry {
+                            RequestFailure::ambiguous(error.into())
+                        } else {
+                            RequestFailure::rejected(error.into())
+                        });
+                    }
+                }
             }
 
             if status == StatusCode::UNAUTHORIZED {
@@ -304,8 +325,7 @@ impl GmailClient {
 
             let failure = Failure::Status {
                 code: status.as_u16(),
-                rate_limited: status == StatusCode::FORBIDDEN
-                    && body_text.contains("ateLimitExceeded"),
+                rate_limited: is_google_rate_limit_error(status, &body_text),
                 retry_after,
             };
             match classify(spec.policy, &failure) {
@@ -323,11 +343,37 @@ impl GmailClient {
     }
 }
 
+fn is_google_rate_limit_error(status: StatusCode, body_text: &str) -> bool {
+    if status != StatusCode::FORBIDDEN {
+        return false;
+    }
+    serde_json::from_str::<ApiErrorEnvelope>(body_text)
+        .ok()
+        .is_some_and(|envelope| {
+            envelope.error.errors.iter().any(|detail| {
+                matches!(
+                    detail.reason.as_str(),
+                    "rateLimitExceeded" | "userRateLimitExceeded"
+                )
+            })
+        })
+}
+
 fn api_error(status: StatusCode, body_text: &str) -> AppError {
     let message = serde_json::from_str::<ApiErrorEnvelope>(body_text)
-        .map(|e| e.error.message)
         .ok()
-        .filter(|m| !m.is_empty())
+        .and_then(|envelope| {
+            let message = envelope.error.message.trim().to_owned();
+            if !message.is_empty() {
+                return Some(message);
+            }
+            envelope
+                .error
+                .errors
+                .into_iter()
+                .find(|detail| !detail.reason.trim().is_empty())
+                .map(|detail| format!("Google API error: {}", detail.reason))
+        })
         .unwrap_or_else(|| "unexpected response".to_owned());
     AppError::Api {
         status: status.as_u16(),
@@ -422,16 +468,17 @@ pub enum Disposition {
 
 /// The retry rules, in one pure function so they can be tested exhaustively.
 ///
-/// For [`RetryPolicy::NoBlindRetry`] only two situations prove the request did nothing:
-/// the connection was never established, or Gmail answered 429 (rejected for rate
-/// reasons before processing). A timeout, a dropped connection or a 5xx could each have
-/// happened *after* Gmail accepted the message, so they are never retried.
+/// For [`RetryPolicy::NoBlindRetry`], retry only when delivery is known not to have
+/// happened: the connection was never established, or Gmail explicitly refused the
+/// request with a rate-limit response (429 or the documented 403 quota reasons). A
+/// timeout, a dropped connection or a 5xx could each have happened *after* Gmail accepted
+/// the message, so they are never retried.
 pub fn classify(policy: RetryPolicy, failure: &Failure) -> Disposition {
     match (policy, failure) {
         (_, Failure::Connect) => Disposition::Retry { after: None },
 
         (RetryPolicy::Idempotent, Failure::Timeout) => Disposition::Retry { after: None },
-        (RetryPolicy::Idempotent, Failure::Transport) => Disposition::Reject,
+        (RetryPolicy::Idempotent, Failure::Transport) => Disposition::Retry { after: None },
         (
             RetryPolicy::Idempotent,
             Failure::Status {
@@ -440,7 +487,7 @@ pub fn classify(policy: RetryPolicy, failure: &Failure) -> Disposition {
                 retry_after,
             },
         ) => {
-            if *code == 429 || *code >= 500 || *rate_limited {
+            if *code == 408 || *code == 429 || *code >= 500 || *rate_limited {
                 Disposition::Retry {
                     after: *retry_after,
                 }
@@ -452,6 +499,16 @@ pub fn classify(policy: RetryPolicy, failure: &Failure) -> Disposition {
         (RetryPolicy::NoBlindRetry, Failure::Timeout | Failure::Transport) => {
             Disposition::Ambiguous
         }
+        (
+            RetryPolicy::NoBlindRetry,
+            Failure::Status {
+                code: 403,
+                rate_limited: true,
+                retry_after,
+            },
+        ) => Disposition::Retry {
+            after: *retry_after,
+        },
         (
             RetryPolicy::NoBlindRetry,
             Failure::Status {
@@ -473,15 +530,16 @@ pub fn upload_timeout(bytes: usize) -> Duration {
     Duration::from_secs((30 + bytes as u64 / 40_000).min(600))
 }
 
-/// Exponential backoff with jitter (so parallel requests do not retry in lock-step);
-/// a server-provided `Retry-After` takes precedence. Capped at ten seconds.
+/// Exponential backoff with jitter (so parallel requests do not retry in lock-step).
+/// Gmail recommends starting at one second; an explicit `Retry-After` takes precedence.
 fn backoff(attempt: u32, retry_after_secs: Option<u64>) -> Duration {
-    let exponential = Duration::from_millis(500 * 2u64.pow(attempt.saturating_sub(1)));
-    let jitter = Duration::from_millis(rand::thread_rng().gen_range(0..250));
-    let wanted = retry_after_secs
-        .map(Duration::from_secs)
-        .unwrap_or(exponential + jitter);
-    wanted.min(Duration::from_secs(10))
+    if let Some(seconds) = retry_after_secs {
+        return Duration::from_secs(seconds);
+    }
+    let exponent = attempt.saturating_sub(1).min(6);
+    let exponential = Duration::from_secs(1u64 << exponent);
+    let jitter = Duration::from_millis(rand::thread_rng().gen_range(0..1_000));
+    exponential + jitter
 }
 
 /// Gmail identifiers are alphanumeric (plus `_`/`-`); anything else must never reach a URL path.
@@ -577,7 +635,14 @@ mod tests {
         );
         assert_eq!(classify(p, &status(403)), Disposition::Reject);
         assert_eq!(classify(p, &status(404)), Disposition::Reject);
-        assert_eq!(classify(p, &Failure::Transport), Disposition::Reject);
+        assert_eq!(
+            classify(p, &Failure::Transport),
+            Disposition::Retry { after: None }
+        );
+        assert_eq!(
+            classify(p, &status(408)),
+            Disposition::Retry { after: None }
+        );
     }
 
     /// The rule that prevents double-sending.
@@ -610,18 +675,38 @@ mod tests {
         for code in [400, 403, 404, 413] {
             assert_eq!(classify(p, &status(code)), Disposition::Reject, "{code}");
         }
-        // Even a rate-limit-flavoured 403 is not retried for sends.
+        // Google's explicit 403 quota reasons are definitive refusals, so they are safe
+        // to retry; unrelated 403 responses remain permanent refusals.
         assert_eq!(
             classify(
                 p,
                 &Failure::Status {
                     code: 403,
                     rate_limited: true,
-                    retry_after: None
+                    retry_after: Some(4)
                 }
             ),
-            Disposition::Reject
+            Disposition::Retry { after: Some(4) }
         );
+        assert_eq!(classify(p, &status(403)), Disposition::Reject);
+    }
+
+    #[test]
+    fn google_rate_limit_reasons_are_read_from_structured_error_details() {
+        let rate_limit = r#"{"error":{"message":"Rate limited","errors":[{"domain":"usageLimits","reason":"rateLimitExceeded"}]}}"#;
+        let user_limit =
+            r#"{"error":{"message":"User rate limited","errors":[{"reason":"userRateLimitExceeded"}]}}"#;
+        let forbidden =
+            r#"{"error":{"message":"Not allowed","errors":[{"reason":"domainPolicy"}]}}"#;
+        assert!(is_google_rate_limit_error(StatusCode::FORBIDDEN, rate_limit));
+        assert!(is_google_rate_limit_error(StatusCode::FORBIDDEN, user_limit));
+        assert!(!is_google_rate_limit_error(StatusCode::FORBIDDEN, forbidden));
+        assert!(!is_google_rate_limit_error(StatusCode::INTERNAL_SERVER_ERROR, rate_limit));
+    }
+
+    #[test]
+    fn retry_after_is_not_shortened() {
+        assert_eq!(backoff(1, Some(30)), Duration::from_secs(30));
     }
 
     #[test]

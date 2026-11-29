@@ -7,7 +7,7 @@
 //!
 //! # Replacing an icon (the config-folder way)
 //!
-//! On start-up [`initialize_icon_placeholders`] fills `~/.config/gmail-native/icons/` with
+//! On start-up [`install_icon_directory`] fills `~/.config/gmail-native/icons/` with
 //! one shell per icon, named after the icon's Rust variant. A shell holds the icon's current
 //! artwork as SVG text (the bundled pack, else the system theme's glyph, else a template):
 //!
@@ -676,7 +676,8 @@ fn is_untouched_shell(path: &Path) -> bool {
 /// built-in SVG (rename it to `<IconName>.svg` to edit it), else a small template. Returns
 /// how many shells were created or filled in. [`install_icon_directory`] additionally uses the
 /// system theme's glyph for icons that have no bundled artwork.
-pub fn initialize_icon_placeholders(directory: &Path) -> io::Result<usize> {
+#[cfg(test)]
+fn initialize_icon_placeholders(directory: &Path) -> io::Result<usize> {
     initialize_icon_placeholders_with(directory, |_| None)
 }
 

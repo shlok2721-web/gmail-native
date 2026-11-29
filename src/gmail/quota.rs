@@ -1,9 +1,9 @@
 //! Client-side pacing so a page of conversations never trips Gmail's per-user quota.
 //!
 //! Google's published numbers differ between documentation versions: older pages give
-//! `threads.get` 10 units against 250 units/second, the newest give it 40 units (120 for
-//! `format=full`) against 6,000 units per user per minute (= 100/second). A page of 50
-//! conversations is therefore ~2,000 units. The limiter is sized for the *stricter*,
+//! `threads.get` 10 units against 250 units/second, the current table gives it 40 units
+//! for metadata/minimal and 120 for full/default, against 6,000 units per user per minute
+//! (= 100/second). A metadata page of 50 conversations is ~2,000 units. The limiter is sized for the *stricter*,
 //! newer numbers (a token bucket refilled at [`DEFAULT_UNITS_PER_MINUTE`]) and can be
 //! overridden with `GMAIL_NATIVE_QUOTA_PER_MINUTE` if Google's table changes again.
 //!
@@ -29,33 +29,48 @@ pub fn quota_cost(method: &Method, path: &str, query: &[(&str, &str)]) -> u32 {
     match parts.as_slice() {
         ["threads"] => 10,
         ["threads", _] if get => {
-            if query.iter().any(|(k, v)| *k == "format" && *v == "full") {
-                120
-            } else {
+            // The API defaults to `full`; only explicit metadata/minimal requests use
+            // the lower-cost representation.
+            if has_lightweight_format(query) {
                 40
+            } else {
+                120
             }
         }
         ["threads", _] => 20, // delete
         ["threads", _, "trash"] => 20,
         ["threads", _, _] => 10, // modify, untrash
-        ["messages"] if get => 5,
+        ["messages"] if get => 5, // list
         ["messages"] => 25, // insert / import
         ["messages", "send"] => 100,
-        ["messages", "batchModify"] => 50,
+        ["messages", "batchModify" | "batchDelete"] => 50,
+        ["messages", "import" | "insert"] => 25,
+        ["messages", _, "trash"] => 20,
+        ["messages", _, "untrash"] => 5,
+        ["messages", _, "modify"] => 5,
+        ["messages", _, "attachments", _] if get => 20,
+        ["messages", _] if get => {
+            if has_lightweight_format(query) {
+                20
+            } else {
+                60
+            }
+        }
         ["messages", _] if *method == Method::DELETE => 10,
         ["messages", ..] => 5,
         ["drafts", "send"] => 100,
-        ["drafts"] => {
-            if get {
-                5
+        ["drafts"] if get => 5, // list
+        ["drafts"] => 10,       // create
+        ["drafts", _] if get => {
+            if has_lightweight_format(query) {
+                20
             } else {
-                10
+                60
             }
         }
         ["drafts", _] => match *method {
-            Method::GET => 5,
             Method::PUT => 15,
-            _ => 10,
+            _ => 10, // delete
         },
         ["history"] => 2,
         ["profile"] => 1,
@@ -69,6 +84,14 @@ pub fn quota_cost(method: &Method, path: &str, query: &[(&str, &str)]) -> u32 {
         ["settings", ..] => 1,
         _ => 5,
     }
+}
+
+/// `format` is FULL by default for these Gmail get methods. Only an explicit
+/// metadata/minimal request qualifies for the lower quota cost.
+fn has_lightweight_format(query: &[(&str, &str)]) -> bool {
+    query.iter().any(|(key, value)| {
+        *key == "format" && matches!(*value, "metadata" | "minimal")
+    })
 }
 
 /// The pure part: a token bucket measured in quota units.
@@ -148,6 +171,7 @@ mod tests {
     fn costs_follow_the_method_table() {
         let c = |m: Method, p: &str, q: &[(&str, &str)]| quota_cost(&m, p, q);
         assert_eq!(c(Method::GET, "/users/me/threads", &[]), 10);
+        assert_eq!(c(Method::GET, "/users/me/threads/abc", &[]), 120);
         assert_eq!(
             c(
                 Method::GET,
@@ -157,15 +181,63 @@ mod tests {
             40
         );
         assert_eq!(
+            c(
+                Method::GET,
+                "/users/me/threads/abc",
+                &[("format", "minimal")]
+            ),
+            40
+        );
+        assert_eq!(
             c(Method::GET, "/users/me/threads/abc", &[("format", "full")]),
             120
         );
         assert_eq!(c(Method::POST, "/users/me/threads/abc/modify", &[]), 10);
         assert_eq!(c(Method::POST, "/users/me/threads/abc/trash", &[]), 20);
-        assert_eq!(c(Method::GET, "/users/me/messages/abc", &[]), 5);
+        assert_eq!(c(Method::GET, "/users/me/messages", &[]), 5);
+        assert_eq!(c(Method::GET, "/users/me/messages/abc", &[]), 60);
+        assert_eq!(
+            c(Method::GET, "/users/me/messages/abc", &[("format", "metadata")]),
+            20
+        );
+        assert_eq!(
+            c(Method::GET, "/users/me/messages/abc", &[("format", "raw")]),
+            60
+        );
+        assert_eq!(
+            c(Method::GET, "/users/me/messages/abc", &[("format", "full")]),
+            60
+        );
+        assert_eq!(
+            c(
+                Method::GET,
+                "/users/me/messages/abc/attachments/part",
+                &[]
+            ),
+            20
+        );
+        assert_eq!(c(Method::DELETE, "/users/me/messages/abc", &[]), 10);
+        assert_eq!(c(Method::POST, "/users/me/messages/abc/trash", &[]), 20);
+        assert_eq!(c(Method::POST, "/users/me/messages/abc/untrash", &[]), 5);
+        assert_eq!(c(Method::POST, "/users/me/messages/abc/modify", &[]), 5);
+        assert_eq!(c(Method::POST, "/users/me/messages/import", &[]), 25);
+        assert_eq!(c(Method::POST, "/users/me/messages/insert", &[]), 25);
+        assert_eq!(c(Method::POST, "/users/me/messages/batchDelete", &[]), 50);
         assert_eq!(c(Method::POST, "/users/me/messages/send", &[]), 100);
         assert_eq!(c(Method::POST, "/users/me/drafts/send", &[]), 100);
+        assert_eq!(c(Method::GET, "/users/me/drafts", &[]), 5);
+        assert_eq!(c(Method::POST, "/users/me/drafts", &[]), 10);
+        assert_eq!(c(Method::GET, "/users/me/drafts/d1", &[]), 60);
+        assert_eq!(
+            c(Method::GET, "/users/me/drafts/d1", &[("format", "minimal")]),
+            20
+        );
+        assert_eq!(
+            c(Method::GET, "/users/me/drafts/d1", &[("format", "raw")]),
+            60
+        );
         assert_eq!(c(Method::PUT, "/users/me/drafts/d1", &[]), 15);
+        assert_eq!(c(Method::DELETE, "/users/me/drafts/d1", &[]), 10);
         assert_eq!(c(Method::GET, "/users/me/history", &[]), 2);
         assert_eq!(c(Method::GET, "/users/me/profile", &[]), 1);
         assert_eq!(c(Method::GET, "/users/me/labels", &[]), 1);

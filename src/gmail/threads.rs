@@ -186,8 +186,8 @@ impl GmailClient {
     }
 
     /// Loads the given conversations (bounded concurrency) and summarises them, in order.
-    /// Conversations that no longer exist are skipped; if nothing at all could be loaded,
-    /// the first real error is returned.
+    /// Conversations that no longer exist are skipped. Any other failed or panicked fetch
+    /// fails the batch, so callers never replace a complete cached view with partial data.
     pub async fn fetch_summaries(
         &self,
         ids: Vec<String>,
@@ -202,32 +202,7 @@ impl GmailClient {
             })
             .collect();
 
-        let mut threads = Vec::new();
-        let mut seen: Vec<Address> = Vec::new();
-        let mut first_error: Option<AppError> = None;
-        for outcome in gather_bounded(DETAIL_CONCURRENCY, tasks)
-            .await
-            .into_iter()
-            .flatten()
-        {
-            match outcome {
-                Ok(resource) => {
-                    seen.extend(addresses_in(&resource));
-                    threads.extend(summarize(&resource, me));
-                }
-                // Deleted between the list and the get: just skip it.
-                Err(AppError::Api { status: 404, .. }) => {}
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
-        }
-        if threads.is_empty() {
-            if let Some(error) = first_error {
-                return Err(error);
-            }
-        }
-        Ok((threads, seen))
+        collect_summaries(gather_bounded(DETAIL_CONCURRENCY, tasks).await, me)
     }
 
     /// The Snoozed view: conversations snoozed by this app (`local`: thread id and wake
@@ -321,6 +296,42 @@ impl GmailClient {
     }
 }
 
+fn collect_summaries(
+    outcomes: Vec<Option<Result<ThreadResource>>>,
+    me: &str,
+) -> Result<(Vec<ThreadSummary>, Vec<Address>)> {
+    let mut threads = Vec::new();
+    let mut seen: Vec<Address> = Vec::new();
+    let mut first_error: Option<AppError> = None;
+    for outcome in outcomes {
+        let Some(outcome) = outcome else {
+            first_error.get_or_insert(AppError::Decode);
+            continue;
+        };
+        match outcome {
+            Ok(resource) => {
+                seen.extend(addresses_in(&resource));
+                if let Some(summary) = summarize(&resource, me) {
+                    threads.push(summary);
+                } else {
+                    // A successful HTTP response with no messages is not a valid thread
+                    // summary. Treat it as a failed batch rather than hiding the row.
+                    first_error.get_or_insert(AppError::Decode);
+                }
+            }
+            // Deleted between the list and the get: just skip it.
+            Err(AppError::Api { status: 404, .. }) => {}
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    if let Some(error) = first_error {
+        return Err(error);
+    }
+    Ok((threads, seen))
+}
+
 fn sent_at(message: &MessageResource) -> DateTime<Utc> {
     message
         .internal_date
@@ -345,7 +356,10 @@ fn subject_of(thread: &ThreadResource) -> String {
 
 /// Builds the inbox row for a thread. `None` for a thread without messages.
 pub fn summarize(thread: &ThreadResource, me: &str) -> Option<ThreadSummary> {
-    let last = thread.messages.last()?;
+    // Gmail normally returns messages chronologically, but do not rely on array order:
+    // the newest message controls both the inbox snippet and its ordering timestamp.
+    let last = thread.messages.iter().max_by_key(|message| sent_at(message))?;
+    let last_message_at = sent_at(last);
 
     let mut seen: Vec<String> = Vec::new();
     let mut participants: Vec<String> = Vec::new();
@@ -383,7 +397,7 @@ pub fn summarize(thread: &ThreadResource, me: &str) -> Option<ThreadSummary> {
         participants,
         subject: subject_of(thread),
         snippet: clean_snippet(last),
-        last_message_at: thread.messages.iter().map(sent_at).max()?,
+        last_message_at,
         message_count: thread.messages.len() as u32,
         unread: has("UNREAD"),
         starred: has("STARRED"),
@@ -472,6 +486,54 @@ mod tests {
        "payload":{"mimeType":"text/plain","headers":[{"name":"From","value":"me@example.com"}]}}]}"#;
 
     #[test]
+    fn a_single_failed_thread_fails_the_whole_batch_instead_of_returning_partial_rows() {
+        let thread: ThreadResource = serde_json::from_str(SAMPLE).unwrap();
+        let outcomes = vec![
+            Some(Ok(thread)),
+            Some(Err(AppError::Api {
+                status: 503,
+                message: "backend error".to_owned(),
+            })),
+        ];
+        assert!(matches!(
+            collect_summaries(outcomes, "me@example.com"),
+            Err(AppError::Api { status: 503, .. })
+        ));
+    }
+
+    #[test]
+    fn deleted_threads_are_skipped_without_failing_the_batch() {
+        let thread: ThreadResource = serde_json::from_str(SAMPLE).unwrap();
+        let outcomes = vec![
+            Some(Ok(thread)),
+            Some(Err(AppError::Api {
+                status: 404,
+                message: "not found".to_owned(),
+            })),
+        ];
+        let (threads, _) = collect_summaries(outcomes, "me@example.com").unwrap();
+        assert_eq!(threads.len(), 1);
+    }
+
+    #[test]
+    fn a_panicked_fetch_is_not_silently_dropped() {
+        let outcomes: Vec<Option<Result<ThreadResource>>> = vec![None];
+        assert!(matches!(
+            collect_summaries(outcomes, "me@example.com"),
+            Err(AppError::Decode)
+        ));
+    }
+
+    #[test]
+    fn an_empty_thread_response_fails_instead_of_silently_hiding_a_row() {
+        let empty: ThreadResource = serde_json::from_str(r#"{"id":"empty","messages":[]}"#).unwrap();
+        assert!(matches!(
+            collect_summaries(vec![Some(Ok(empty))], "me@example.com"),
+            Err(AppError::Decode)
+        ));
+    }
+
+    #[test]
     fn summarises_a_thread() {
         let thread: ThreadResource = serde_json::from_str(SAMPLE).unwrap();
         let summary = summarize(&thread, "me@example.com").unwrap();
@@ -480,6 +542,21 @@ mod tests {
         assert_eq!(summary.snippet, "Reply");
         assert_eq!(summary.message_count, 2);
         assert!(summary.unread && summary.starred && summary.has_attachment);
+    }
+
+    #[test]
+    fn summary_uses_the_newest_message_even_when_api_order_is_unexpected() {
+        let json = r#"{"id":"t2","messages":[
+          {"id":"new","snippet":"newest","internalDate":"1764000600000","payload":{"headers":[{"name":"Subject","value":"Topic"}]}},
+          {"id":"old","snippet":"older","internalDate":"1764000000000","payload":{"headers":[{"name":"Subject","value":"Topic"}]}}
+        ]}"#;
+        let thread: ThreadResource = serde_json::from_str(json).unwrap();
+        let summary = summarize(&thread, "me@example.com").unwrap();
+        assert_eq!(summary.snippet, "newest");
+        assert_eq!(
+            summary.last_message_at,
+            DateTime::<Utc>::from_timestamp_millis(1_764_000_600_000).unwrap()
+        );
     }
 
     #[test]

@@ -484,13 +484,17 @@ pub async fn apply_incremental_sync(
 
     {
         let (key, for_db) = (view_key.to_owned(), page.clone());
-        best_effort(
+        let stored = best_effort(
             "storing the patched view",
             db.run(move |conn| cache::replace_view(conn, &key, &for_db, keep_n))
                 .await,
         );
+        // Advancing the cursor after a failed cache commit would permanently skip these
+        // changes on the next poll. Keep the old cursor so Gmail replays them instead.
+        if stored.is_some() {
+            persist_view_history_id(db, view_key, sync.new_history_id.as_deref()).await;
+        }
     }
-    persist_view_history_id(db, view_key, sync.new_history_id.as_deref()).await;
     Ok(IncrementalOutcome::Updated {
         page,
         new_history_id: sync.new_history_id,

@@ -737,6 +737,40 @@ fn collect_table_rows<'a>(nodes: &'a [Node], rows: &mut Vec<&'a Node>) {
     }
 }
 
+fn bounded_table_span(
+    attrs: &[(String, String)],
+    name: &str,
+    remaining: usize,
+    maximum: usize,
+) -> usize {
+    let remaining = remaining.max(1).min(maximum);
+    attr(attrs, name)
+        .and_then(|raw| raw.parse::<usize>().ok())
+        .unwrap_or(1)
+        .clamp(1, maximum)
+        .min(remaining)
+}
+
+fn next_available_column(
+    occupied_until: &[usize],
+    mut column: usize,
+    colspan: usize,
+    row_index: usize,
+) -> Option<usize> {
+    while column.saturating_add(colspan) <= occupied_until.len() {
+        let end = column + colspan;
+        if occupied_until[column..end]
+            .iter()
+            .any(|until| *until > row_index)
+        {
+            column += 1;
+        } else {
+            return Some(column);
+        }
+    }
+    None
+}
+
 fn render_table(
     children: &[Node],
     parent: &gtk::Box,
@@ -748,6 +782,8 @@ fn render_table(
     if rows.is_empty() {
         return;
     }
+    let row_count = rows.len();
+    let mut occupied_until = vec![0usize; MAX_TABLE_COLUMNS];
     let grid = gtk::Grid::new();
     grid.set_row_spacing(4);
     grid.set_column_spacing(8);
@@ -780,12 +816,30 @@ fn render_table(
             if !context.within_budget() {
                 break;
             }
-            let remaining_columns = MAX_TABLE_COLUMNS.saturating_sub(column).max(1);
-            let span = attr(attrs, "colspan")
-                .and_then(|raw| raw.parse::<usize>().ok())
-                .unwrap_or(1)
-                .clamp(1, 5)
-                .min(remaining_columns);
+            let colspan = bounded_table_span(
+                attrs,
+                "colspan",
+                MAX_TABLE_COLUMNS.saturating_sub(column),
+                MAX_TABLE_COLUMNS,
+            );
+            // Find the next contiguous run of columns not occupied by a rowspan above.
+            let Some(available_column) =
+                next_available_column(&occupied_until, column, colspan, row_index)
+            else {
+                continue;
+            };
+            column = available_column;
+            let rowspan = bounded_table_span(
+                attrs,
+                "rowspan",
+                row_count.saturating_sub(row_index),
+                MAX_TABLE_ROWS,
+            );
+            let row_end = row_index.saturating_add(rowspan);
+            for occupied in &mut occupied_until[column..column + colspan] {
+                *occupied = row_end;
+            }
+
             let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
             content.set_hexpand(true);
             content.add_css_class("gm-html-table-cell");
@@ -798,8 +852,14 @@ fn render_table(
             }
             apply_background(&content, &cell_style);
             render_flow(children, &content, &cell_style, None, false, context);
-            grid.attach(&content, column as i32, row_index as i32, span as i32, 1);
-            column = column.saturating_add(span);
+            grid.attach(
+                &content,
+                column as i32,
+                row_index as i32,
+                colspan as i32,
+                rowspan as i32,
+            );
+            column = column.saturating_add(colspan);
         }
     }
     parent.append(&grid);
@@ -833,4 +893,43 @@ pub fn render(html: &str, message_id: &str, inline_images: &[InlineImage]) -> Op
         body.append(&consent);
     }
     body.first_child().map(|_| body.upcast())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_spans_are_bounded_to_remaining_grid_space() {
+        let attrs = vec![("colspan".to_owned(), "99".to_owned())];
+        assert_eq!(
+            bounded_table_span(&attrs, "colspan", 6, MAX_TABLE_COLUMNS),
+            6
+        );
+        assert_eq!(
+            bounded_table_span(&attrs, "rowspan", 3, MAX_TABLE_ROWS),
+            1
+        );
+        let zero = vec![("rowspan".to_owned(), "0".to_owned())];
+        assert_eq!(
+            bounded_table_span(&zero, "rowspan", 5, MAX_TABLE_ROWS),
+            1
+        );
+        assert_eq!(bounded_table_span(&zero, "colspan", 5, MAX_TABLE_COLUMNS), 1);
+        let negative = vec![("colspan".to_owned(), "-2".to_owned())];
+        assert_eq!(
+            bounded_table_span(&negative, "colspan", 5, MAX_TABLE_COLUMNS),
+            1
+        );
+    }
+
+    #[test]
+    fn table_cells_skip_columns_reserved_by_rowspans() {
+        let mut occupied_until = vec![0; 4];
+        occupied_until[0] = 2;
+        occupied_until[1] = 2;
+        assert_eq!(next_available_column(&occupied_until, 0, 2, 1), Some(2));
+        assert_eq!(next_available_column(&occupied_until, 0, 2, 2), Some(0));
+        assert_eq!(next_available_column(&occupied_until, 3, 2, 1), None);
+    }
 }
