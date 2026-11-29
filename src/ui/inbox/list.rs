@@ -966,10 +966,9 @@ impl SimpleComponent for Inbox {
                     .filter(|t| known.insert(t.id.as_str().to_owned()))
                     .collect();
                 let added = fresh.len();
-                let mut next_index = self.order.values().copied().max().map_or(0, |m| m + 1);
-                for thread in fresh {
+                let first_index = self.order.values().copied().max().map_or(0, |m| m + 1);
+                for (next_index, thread) in (first_index..).zip(fresh) {
                     self.order.insert(thread.id.as_str().to_owned(), next_index);
-                    next_index += 1;
                     self.held.push_back(thread);
                 }
                 if added > 0 {
