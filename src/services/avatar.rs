@@ -4,6 +4,7 @@
 //! extra image crate and no ImageMagick to install: decode whatever the server sent, cut
 //! the largest centred square out of it, scale that to 64x64 and write it back as PNG.
 
+use relm4::gtk::gdk_pixbuf::prelude::PixbufLoaderExt;
 use relm4::gtk::gdk_pixbuf::{InterpType, PixbufLoader};
 
 use crate::db::profiles;
