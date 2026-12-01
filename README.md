@@ -387,6 +387,10 @@ HTML-sanitizer and CSS-parser tests. CI runs this, `cargo clippy -- -D warnings`
   reached through live Gmail search once the local window is exhausted.
 - Inline `cid:` image bytes are never cached and are refetched when a message reopens.
 
+---
+## Licence 
+
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 ---
 
