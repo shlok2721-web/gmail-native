@@ -17,7 +17,7 @@ keeps your tokens in the system keyring, and caches mail in an encrypted local d
 <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-1f2328?style=flat-square">
 <img alt="UI" src="https://img.shields.io/badge/UI-GTK4%20%2F%20libadwaita-1f2328?style=flat-square">
 <img alt="unsafe" src="https://img.shields.io/badge/unsafe__code-forbidden-1f2328?style=flat-square">
-<img alt="Version" src="https://img.shields.io/badge/version-0.5.0-1f2328?style=flat-square">
+<img alt="Version" src="https://img.shields.io/badge/version-0.1.0-1f2328?style=flat-square">
 </p>
 
 <p>
