@@ -20,7 +20,7 @@ bytes = "1"
 # OAuth 2.0 Authorization Code + PKCE (implemented directly; small and auditable)
 sha2 = "0.10"
 base64 = "0.22"
-rand = "0.8"
+rand = "0.10"
 
 # Refresh-token storage in the desktop Secret Service (needs libdbus-1 at build time).
 #   keyring 4 is split into `keyring-core` (the Entry API) plus one crate per store; the
