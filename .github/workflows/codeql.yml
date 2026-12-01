@@ -12,7 +12,6 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  security-events: write
 
 concurrency:
   group: codeql-${{ github.ref }}
@@ -24,12 +23,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
+    # A job-level `permissions:` block replaces, rather than adds to, the
+    # workflow-level one above, so contents: read must be restated here too.
+    permissions:
+      contents: read
+      security-events: write
+
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: rust
           build-mode: none
@@ -47,90 +52,12 @@ jobs:
             libdbus-1-dev
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable as of 2026-11-29; dtolnay/rust-toolchain has no version tags, so Dependabot/Renovate (configured for github-actions) must refresh this SHA to track new stable Rust releases
 
       - name: Build Rust application for CodeQL
         run: cargo build --locked --all-targets
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:rust"
-          output: codeql-results
-
-      - name: Export CodeQL findings as CSV and ZIP
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import csv
-          import json
-          import zipfile
-          from pathlib import Path
-
-          sarif_files = sorted(Path("codeql-results").rglob("*.sarif"))
-          if not sarif_files:
-              raise SystemExit("No SARIF files found in codeql-results/")
-
-          with open("codeql-results.csv", "w", newline="", encoding="utf-8") as file:
-              writer = csv.writer(file)
-              writer.writerow([
-                  "ruleId", "level", "message", "file",
-                  "startLine", "startColumn", "endLine", "endColumn",
-              ])
-
-              for sarif_path in sarif_files:
-                  with sarif_path.open(encoding="utf-8") as sarif_file:
-                      sarif = json.load(sarif_file)
-
-                  for run in sarif.get("runs", []):
-                      rules = run.get("tool", {}).get("driver", {}).get("rules", [])
-                      for result in run.get("results", []):
-                          rule_index = result.get("ruleIndex")
-                          rule_id = result.get("ruleId", "")
-                          if (
-                              not rule_id
-                              and isinstance(rule_index, int)
-                              and 0 <= rule_index < len(rules)
-                          ):
-                              rule_id = rules[rule_index].get("id", "")
-
-                          message = result.get("message", {})
-                          if isinstance(message, dict):
-                              message = message.get("text", message.get("markdown", ""))
-
-                          locations = result.get("locations", [])
-                          physical = (
-                              locations[0].get("physicalLocation", {})
-                              if locations else {}
-                          )
-                          artifact = physical.get("artifactLocation", {})
-                          region = physical.get("region", {})
-
-                          writer.writerow([
-                              rule_id,
-                              result.get("level", ""),
-                              message,
-                              artifact.get("uri", ""),
-                              region.get("startLine", ""),
-                              region.get("startColumn", ""),
-                              region.get("endLine", ""),
-                              region.get("endColumn", ""),
-                          ])
-
-          with zipfile.ZipFile("codeql-review.zip", "w", zipfile.ZIP_DEFLATED) as archive:
-              archive.write("codeql-results.csv")
-              for sarif_path in sarif_files:
-                  archive.write(
-                      sarif_path,
-                      arcname=f"sarif/{sarif_path.relative_to('codeql-results')}",
-                  )
-          PY
-
-      - name: Upload CodeQL review artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: codeql-review
-          path: codeql-review.zip
-          if-no-files-found: error
-          retention-days: 30

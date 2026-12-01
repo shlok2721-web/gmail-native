@@ -58,7 +58,7 @@ pub async fn refresh(client: &GmailClient, email: &str) -> bool {
         .ok()
         .flatten();
     if let Some(stored) = stored {
-        if chrono::Utc::now().timestamp() - stored.saved_at < REFRESH_AFTER_SECS {
+        if jiff::Timestamp::now().as_second() - stored.saved_at < REFRESH_AFTER_SECS {
             return false;
         }
     }
@@ -136,10 +136,12 @@ pub fn set_online_lookup(enabled: bool) {
 /// Gravatar's address hash: SHA-256 of the trimmed, lower-cased e-mail address.
 fn gravatar_hash(email: &str) -> String {
     let digest = Sha256::digest(email.trim().to_ascii_lowercase().as_bytes());
-    digest.iter().fold(String::with_capacity(64), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
+    digest
+        .iter()
+        .fold(String::with_capacity(64), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
 }
 
 async fn fetch_gravatar(email: &str) -> Option<Vec<u8>> {
@@ -180,9 +182,9 @@ pub async fn sender_thumbnail(email: &str) -> Option<Vec<u8>> {
         .await
         .ok()
         .flatten();
-    let fresh = stored.as_ref().is_some_and(|s| {
-        chrono::Utc::now().timestamp() - s.saved_at < SENDER_REFRESH_AFTER_SECS
-    });
+    let fresh = stored
+        .as_ref()
+        .is_some_and(|s| jiff::Timestamp::now().as_second() - s.saved_at < SENDER_REFRESH_AFTER_SECS);
     if let Some(stored) = &stored {
         if fresh || !ONLINE_LOOKUP.load(Ordering::Relaxed) {
             return Some(stored.png.clone());
@@ -192,7 +194,11 @@ pub async fn sender_thumbnail(email: &str) -> Option<Vec<u8>> {
         return None;
     }
     let missing = NO_PHOTO.get_or_init(Default::default);
-    if missing.lock().map(|set| set.contains(&key)).unwrap_or(false) {
+    if missing
+        .lock()
+        .map(|set| set.contains(&key))
+        .unwrap_or(false)
+    {
         return stored.map(|s| s.png);
     }
     let Some(bytes) = fetch_gravatar(&key).await else {

@@ -188,7 +188,7 @@ pub fn wake_notice(count: usize) -> Notice {
 mod tests {
     use super::*;
     use crate::models::label::LabelId;
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     fn thread(id: &str, from: &str, subject: &str, unread: bool, inbox: bool) -> ThreadSummary {
         ThreadSummary {
@@ -196,7 +196,7 @@ mod tests {
             participants: vec![from.to_owned()],
             subject: subject.to_owned(),
             snippet: String::new(),
-            last_message_at: Utc::now(),
+            last_message_at: Timestamp::now(),
             message_count: 1,
             unread,
             starred: false,

@@ -6,20 +6,20 @@
 
 use std::rc::Rc;
 
-use chrono::{DateTime, Datelike, Local, Utc};
+use jiff::{Timestamp, ZonedDateTime};
 use relm4::gtk;
 use relm4::gtk::glib;
 use relm4::gtk::prelude::*;
 
 use crate::models::snooze;
 
-type OnPick = Rc<dyn Fn(DateTime<Utc>)>;
+type OnPick = Rc<dyn Fn(Timestamp)>;
 
 /// Opens the menu next to `anchor`. `on_pick` receives the chosen wake-up time (once);
 /// `on_closed` runs when the menu has gone away, whether or not something was chosen.
 pub fn present_menu(
     anchor: &impl IsA<gtk::Widget>,
-    on_pick: impl Fn(DateTime<Utc>) + 'static,
+    on_pick: impl Fn(Timestamp) + 'static,
     on_closed: impl Fn() + 'static,
 ) {
     let parent_window = anchor
@@ -42,13 +42,13 @@ pub fn present_menu(
     heading.set_margin_bottom(4);
     content.append(&heading);
 
-    let now = Local::now();
-    for (label, at) in snooze::presets(now) {
+    let now = ZonedDateTime::now();
+    for (label, at) in snooze::presets(&now) {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 24);
         let name = gtk::Label::new(Some(label));
         name.set_xalign(0.0);
         name.set_hexpand(true);
-        let when = gtk::Label::new(Some(&snooze::describe_wake(at, now)));
+        let when = gtk::Label::new(Some(&snooze::describe_wake(&at, &now)));
         when.add_css_class("dim-label");
         row.append(&name);
         row.append(&when);
@@ -59,7 +59,7 @@ pub fn present_menu(
         let (popover, on_pick) = (popover.clone(), on_pick.clone());
         button.connect_clicked(move |_| {
             popover.popdown();
-            (*on_pick)(at.with_timezone(&Utc));
+            (*on_pick)(at.timestamp());
         });
         content.append(&button);
     }
@@ -100,7 +100,7 @@ fn present_picker(parent: Option<gtk::Window>, on_pick: OnPick) {
 
     let calendar = gtk::Calendar::new();
     // Start on tomorrow: today's default 8 AM has usually passed.
-    if let Some(tomorrow) = Local::now().date_naive().succ_opt() {
+    if let Ok(tomorrow) = ZonedDateTime::now().date().tomorrow() {
         if let Ok(date) = glib::DateTime::from_local(
             tomorrow.year(),
             tomorrow.month() as i32,
@@ -163,12 +163,12 @@ fn present_picker(parent: Option<gtk::Window>, on_pick: OnPick) {
                 date.day_of_month() as u32,
                 hour.value_as_int() as u32,
                 minute.value_as_int() as u32,
-                Local::now(),
+                &ZonedDateTime::now(),
             );
             match chosen {
                 Ok(at) => {
                     window.close();
-                    (*on_pick)(at.with_timezone(&Utc));
+                    (*on_pick)(at.timestamp());
                 }
                 Err(message) => {
                     error.set_label(message);

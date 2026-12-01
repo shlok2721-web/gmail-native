@@ -1,6 +1,6 @@
 //! Message-level metadata and RFC 5322 address handling.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use super::body::MessageBody;
 use super::label::LabelId;
@@ -120,7 +120,7 @@ pub struct MessageMeta {
     /// `Message-ID` header without angle brackets.
     pub message_id: Option<String>,
     pub references: Vec<String>,
-    pub sent_at: DateTime<Utc>,
+    pub sent_at: Timestamp,
     pub snippet: String,
     pub unread: bool,
     pub starred: bool,

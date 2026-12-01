@@ -7,6 +7,7 @@ mod errors;
 mod gmail;
 mod mail;
 mod models;
+mod secret_store;
 mod services;
 mod session;
 mod store;

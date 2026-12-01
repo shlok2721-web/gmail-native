@@ -239,7 +239,11 @@ fn split_declarations(style: &str) -> Vec<&str> {
         }
     }
     parts.push(&style[start..]);
-    parts.into_iter().map(str::trim).filter(|p| !p.is_empty()).collect()
+    parts
+        .into_iter()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect()
 }
 
 /// Every `url(...)` target in `value` is a plain http(s) address.
@@ -251,7 +255,10 @@ fn urls_are_remote_only(value: &str) -> bool {
         let Some(end) = after.find(')') else {
             return false;
         };
-        let target = after[..end].trim().trim_matches(|c| c == '"' || c == '\'').trim();
+        let target = after[..end]
+            .trim()
+            .trim_matches(|c| c == '"' || c == '\'')
+            .trim();
         if !(target.starts_with("https://") || target.starts_with("http://")) {
             return false; // file:, data:, javascript:, relative paths...
         }
@@ -302,21 +309,32 @@ pub fn sanitize_outgoing(raw: &str) -> String {
     attributes.insert("a", ["href", "title"].into_iter().collect());
     attributes.insert(
         "img",
-        ["src", "alt", "width", "height", "title"].into_iter().collect(),
+        ["src", "alt", "width", "height", "title"]
+            .into_iter()
+            .collect(),
     );
     for tag in ["td", "th"] {
         attributes.insert(
             tag,
-            ["colspan", "rowspan", "align", "valign", "bgcolor", "width", "height"]
-                .into_iter()
-                .collect(),
+            [
+                "colspan", "rowspan", "align", "valign", "bgcolor", "width", "height",
+            ]
+            .into_iter()
+            .collect(),
         );
     }
     attributes.insert(
         "table",
-        ["bgcolor", "align", "width", "border", "cellpadding", "cellspacing"]
-            .into_iter()
-            .collect(),
+        [
+            "bgcolor",
+            "align",
+            "width",
+            "border",
+            "cellpadding",
+            "cellspacing",
+        ]
+        .into_iter()
+        .collect(),
     );
     attributes.insert("tr", ["bgcolor", "align", "valign"].into_iter().collect());
     attributes.insert("col", ["span", "width"].into_iter().collect());
@@ -462,7 +480,6 @@ mod tests {
         assert!(safe.contains("alt=\"Mountain lake\""));
     }
 
-
     #[test]
     fn outgoing_keeps_layout_styles_that_the_receiving_sanitizer_drops() {
         let html = r#"<div style="max-width:720px;border:1px solid #e6e5dc;line-height:1.7;font-family:Georgia,serif">x</div>"#;
@@ -486,15 +503,35 @@ mod tests {
             <form action="https://e.example"><input name="q"></form><iframe src="https://e.example"></iframe>"#;
         let safe = sanitize_outgoing(hostile);
         for bad in [
-            "alert(1)", "<script", "<style", "<link", "file:", "etc/passwd", "behavior",
-            "javascript:", "expression", "var(", "data:", "onclick", "onerror", "<form",
-            "<input", "<iframe", "position",
+            "alert(1)",
+            "<script",
+            "<style",
+            "<link",
+            "file:",
+            "etc/passwd",
+            "behavior",
+            "javascript:",
+            "expression",
+            "var(",
+            "data:",
+            "onclick",
+            "onerror",
+            "<form",
+            "<input",
+            "<iframe",
+            "position",
         ] {
             assert!(!safe.contains(bad), "{bad} survived: {safe}");
         }
-        assert!(safe.contains("font-size:12px") || safe.contains("font-size: 12px"), "{safe}");
+        assert!(
+            safe.contains("font-size:12px") || safe.contains("font-size: 12px"),
+            "{safe}"
+        );
         assert!(safe.contains("https://img.example/ok.png"));
-        assert!(safe.contains("https://img.example/a.png"), "remote https background is allowed");
+        assert!(
+            safe.contains("https://img.example/a.png"),
+            "remote https background is allowed"
+        );
     }
 
     #[test]
@@ -509,7 +546,11 @@ mod tests {
     fn declarations_split_only_at_top_level_semicolons() {
         assert_eq!(
             split_declarations("a:b; font-family:\"A;B\"; background:url(data:x;base64,y)"),
-            ["a:b", "font-family:\"A;B\"", "background:url(data:x;base64,y)"]
+            [
+                "a:b",
+                "font-family:\"A;B\"",
+                "background:url(data:x;base64,y)"
+            ]
         );
     }
 }

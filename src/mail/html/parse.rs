@@ -117,7 +117,11 @@ mod tests {
 
         fn has_email_background(nodes: &[Node]) -> bool {
             nodes.iter().any(|node| match node {
-                Node::Element { tag, attrs, children } => {
+                Node::Element {
+                    tag,
+                    attrs,
+                    children,
+                } => {
                     let has_background = tag == "td"
                         && crate::mail::html::style::Computed::default()
                             .child("td", attrs)
@@ -131,7 +135,11 @@ mod tests {
         }
         fn has_remote_image(nodes: &[Node]) -> bool {
             nodes.iter().any(|node| match node {
-                Node::Element { tag, attrs, children } => {
+                Node::Element {
+                    tag,
+                    attrs,
+                    children,
+                } => {
                     (tag == "img"
                         && attrs.iter().any(|(name, value)| {
                             name == "src" && value == "https://images.example.org/hero.jpg"
@@ -151,22 +159,19 @@ mod tests {
         let nodes = parse(
             r#"<p>Before</p><img src="https://images.example.org/hero.jpg" width="640" alt="Mountain lake">"#,
         );
-        assert!(
-            nodes.iter().any(|node| {
-                matches!(
-                    node,
-                    Node::Element { tag, attrs, .. }
-                        if tag == "img"
-                            && attrs.iter().any(|(name, value)| {
-                                name == "src"
-                                    && value == "https://images.example.org/hero.jpg"
-                            })
-                            && attrs.iter().any(|(name, value)| {
-                                name == "alt" && value == "Mountain lake"
-                            })
-                )
-            })
-        );
+        assert!(nodes.iter().any(|node| {
+            matches!(
+                node,
+                Node::Element { tag, attrs, .. }
+                    if tag == "img"
+                        && attrs.iter().any(|(name, value)| {
+                            name == "src"
+                                && value == "https://images.example.org/hero.jpg"
+                        })
+                        && attrs.iter().any(|(name, value)| {
+                            name == "alt" && value == "Mountain lake"
+                        })
+            )
+        }));
     }
-
 }

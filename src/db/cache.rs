@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
@@ -31,15 +31,15 @@ pub fn view_key_for_search(query: &str) -> String {
 }
 
 fn now_secs() -> i64 {
-    Utc::now().timestamp()
+    Timestamp::now().as_second()
 }
 
-fn to_secs(at: DateTime<Utc>) -> i64 {
-    at.timestamp()
+fn to_secs(at: Timestamp) -> i64 {
+    at.as_second()
 }
 
-fn from_secs(secs: i64) -> DateTime<Utc> {
-    DateTime::<Utc>::from_timestamp(secs, 0).unwrap_or_else(Utc::now)
+fn from_secs(secs: i64) -> Timestamp {
+    Timestamp::from_second(secs).unwrap_or_else(|_| Timestamp::now())
 }
 
 /// Upserts every thread in `page` and replaces this view's membership/ordering with the
@@ -322,7 +322,8 @@ fn evict(conn: &Connection, stage: Stage, need: u64, now: i64) -> Result<u64> {
                  ORDER BY m.cached_at ASC
                  LIMIT ?3",
             )?;
-            let found = read_candidates(&mut stmt, params![protect_from, NO_RANK, CANDIDATE_LIMIT])?;
+            let found =
+                read_candidates(&mut stmt, params![protect_from, NO_RANK, CANDIDATE_LIMIT])?;
             drop(stmt);
             apply(conn, pick(found, now, need), |conn, c| {
                 conn.execute(
@@ -347,7 +348,8 @@ fn evict(conn: &Connection, stage: Stage, need: u64, now: i64) -> Result<u64> {
                  ORDER BY MAX(m.cached_at) ASC
                  LIMIT ?3",
             )?;
-            let found = read_candidates(&mut stmt, params![protect_from, NO_RANK, CANDIDATE_LIMIT])?;
+            let found =
+                read_candidates(&mut stmt, params![protect_from, NO_RANK, CANDIDATE_LIMIT])?;
             drop(stmt);
             apply(conn, pick(found, now, need), |conn, c| {
                 conn.execute("DELETE FROM messages WHERE thread_id = ?1", params![c.key])
@@ -905,7 +907,8 @@ mod size_cap_tests {
     }
 
     fn threads(conn: &Connection) -> i64 {
-        conn.query_row("SELECT count(*) FROM threads", [], |r| r.get(0)).unwrap()
+        conn.query_row("SELECT count(*) FROM threads", [], |r| r.get(0))
+            .unwrap()
     }
 
     #[test]
@@ -927,17 +930,30 @@ mod size_cap_tests {
 
         let after = size_bytes(&conn).unwrap();
         let target = budget.target(limit);
-        assert!(after <= limit, "file {after} must be within the limit {limit}");
+        assert!(
+            after <= limit,
+            "file {after} must be within the limit {limit}"
+        );
         assert!(
             after <= target + target / 10,
             "file {after} should sit near the headroom target {target}, not just under {limit}"
         );
         // Not over-eviction either: no more than a round's overshoot below the target.
-        assert!(after >= target / 2, "evicted far more than needed: {after} vs {target}");
-        assert_eq!(threads(&conn), 40, "the list itself survives; only bodies go");
+        assert!(
+            after >= target / 2,
+            "evicted far more than needed: {after} vs {target}"
+        );
+        assert_eq!(
+            threads(&conn),
+            40,
+            "the list itself survives; only bodies go"
+        );
         // The first screen was kept; the oldest, deepest rows went.
         let left = bodies_left(&conn);
-        assert!(left.contains(&0) && left.contains(&9), "hot rows survive: {left:?}");
+        assert!(
+            left.contains(&0) && left.contains(&9),
+            "hot rows survive: {left:?}"
+        );
         assert!(!left.contains(&39), "the oldest row goes first: {left:?}");
         assert!(budget.overhead() > 0.5, "ratio was calibrated");
     }
@@ -948,7 +964,11 @@ mod size_cap_tests {
         let used = size_bytes(&conn).unwrap();
         let mut budget = Budget::new();
         enforce_size_limit(&conn, &mut budget, used / 4, now_secs() as f64).unwrap();
-        assert_eq!(bodies_left(&conn).len(), 40, "inside the grace period: untouched");
+        assert_eq!(
+            bodies_left(&conn).len(),
+            40,
+            "inside the grace period: untouched"
+        );
     }
 
     #[test]
@@ -961,7 +981,11 @@ mod size_cap_tests {
         assert!(body.text.is_none() && body.html.is_none());
         // Search index stays consistent with the table (the FTS triggers ran).
         let fts: i64 = conn
-            .query_row("SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'lorem'", [], |r| r.get(0))
+            .query_row(
+                "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'lorem'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(fts as usize, bodies_left(&conn).len());
     }
@@ -976,7 +1000,12 @@ mod size_cap_tests {
             rank,
         };
         let chosen = pick(
-            vec![row("hot-old", 90, 0), row("deep-old", 30, 300), row("deep-new", 1, 300), row("mid", 5, 25)],
+            vec![
+                row("hot-old", 90, 0),
+                row("deep-old", 30, 300),
+                row("deep-new", 1, 300),
+                row("mid", 5, 25),
+            ],
             now,
             2500,
         );

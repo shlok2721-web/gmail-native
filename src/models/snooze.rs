@@ -9,7 +9,9 @@
 //! Consequence: a conversation snoozed here does not come back while the app is not
 //! running. Conversations snoozed in Gmail's web UI are managed by Google, not by this app.
 
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{ToSpan, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 
 /// A hand-edited or corrupted file must not be able to grow without bound.
@@ -17,21 +19,22 @@ const MAX_ENTRIES: usize = 2000;
 
 // ---- choosing a time -------------------------------------------------------------------
 
-fn local_at(date: NaiveDate, hour: u32) -> Option<DateTime<Local>> {
-    let naive = date.and_hms_opt(hour, 0, 0)?;
-    Local.from_local_datetime(&naive).earliest()
+fn local_at(date: Date, hour: i8) -> Option<ZonedDateTime> {
+    date.at(hour, 0, 0, 0)
+        .to_zoned_datetime(TimeZone::system())
+        .ok()
 }
 
 /// Gmail's quick choices, relative to `now`: later today (6 PM, only while that is at least
 /// three hours away), tomorrow, this weekend (Saturday, on weekdays) and next week (Monday),
 /// all at 8 AM. Choices that would coincide are listed once.
-pub fn presets(now: DateTime<Local>) -> Vec<(&'static str, DateTime<Local>)> {
-    let today = now.date_naive();
-    let weekday = today.weekday().number_from_monday(); // Monday = 1 .. Sunday = 7
-    let mut choices: Vec<(&'static str, DateTime<Local>)> = Vec::new();
-    let mut push = |label: &'static str, at: Option<DateTime<Local>>| {
+pub fn presets(now: &ZonedDateTime) -> Vec<(&'static str, ZonedDateTime)> {
+    let today = now.date();
+    let weekday = today.weekday().to_monday_one_offset(); // Monday = 1 .. Sunday = 7
+    let mut choices: Vec<(&'static str, ZonedDateTime)> = Vec::new();
+    let mut push = |label: &'static str, at: Option<ZonedDateTime>| {
         if let Some(at) = at {
-            if at > now && !choices.iter().any(|(_, existing)| *existing == at) {
+            if &at > now && !choices.iter().any(|(_, existing)| existing == &at) {
                 choices.push((label, at));
             }
         }
@@ -40,12 +43,12 @@ pub fn presets(now: DateTime<Local>) -> Vec<(&'static str, DateTime<Local>)> {
     if now.hour() < 15 {
         push("Later today", local_at(today, 18));
     }
-    push("Tomorrow", today.succ_opt().and_then(|d| local_at(d, 8)));
+    push("Tomorrow", today.tomorrow().ok().and_then(|d| local_at(d, 8)));
     if weekday <= 5 {
-        let saturday = today + Duration::days(i64::from(6 - weekday));
+        let saturday = today + (6 - weekday).days();
         push("This weekend", local_at(saturday, 8));
     }
-    let monday = today + Duration::days(i64::from(8 - weekday));
+    let monday = today + (8 - weekday).days();
     push("Next week", local_at(monday, 8));
     choices
 }
@@ -57,17 +60,22 @@ pub fn custom_time(
     day: u32,
     hour: u32,
     minute: u32,
-    now: DateTime<Local>,
-) -> Result<DateTime<Local>, &'static str> {
-    let date = NaiveDate::from_ymd_opt(year, month, day).ok_or("That date does not exist.")?;
-    let naive = date
-        .and_hms_opt(hour, minute, 0)
-        .ok_or("That time does not exist.")?;
-    let at = Local
-        .from_local_datetime(&naive)
-        .earliest()
-        .ok_or("That time does not exist (the clocks change then).")?;
-    if at <= now + Duration::minutes(1) {
+    now: &ZonedDateTime,
+) -> Result<ZonedDateTime, &'static str> {
+    // Checked (not `as`) conversions: a wildly out-of-range value must be rejected
+    // cleanly rather than silently wrapping into some other, in-range number.
+    let year = i16::try_from(year).map_err(|_| "That date does not exist.")?;
+    let month = i8::try_from(month).map_err(|_| "That date does not exist.")?;
+    let day = i8::try_from(day).map_err(|_| "That date does not exist.")?;
+    let date = Date::new(year, month, day).map_err(|_| "That date does not exist.")?;
+    let hour = i8::try_from(hour).map_err(|_| "That time does not exist.")?;
+    let minute = i8::try_from(minute).map_err(|_| "That time does not exist.")?;
+    jiff::civil::Time::new(hour, minute, 0, 0).map_err(|_| "That time does not exist.")?;
+    let at = date
+        .at(hour, minute, 0, 0)
+        .to_zoned_datetime(TimeZone::system())
+        .map_err(|_| "That time does not exist (the clocks change then).")?;
+    if at <= now.saturating_add(1.minute()) {
         Err("Pick a time in the future.")
     } else {
         Ok(at)
@@ -75,17 +83,14 @@ pub fn custom_time(
 }
 
 /// "Today 6:00 PM", "Tomorrow 8:00 AM", "Sat 8:00 AM", "Dec 7, 8:00 AM", "Dec 7, 2027, 8:00 AM".
-pub fn describe_wake(at: DateTime<Local>, now: DateTime<Local>) -> String {
-    let days = at
-        .date_naive()
-        .signed_duration_since(now.date_naive())
-        .num_days();
+pub fn describe_wake(at: &ZonedDateTime, now: &ZonedDateTime) -> String {
+    let days = (at.date() - now.date()).get_days();
     match days {
-        0 => at.format("Today %-I:%M %p").to_string(),
-        1 => at.format("Tomorrow %-I:%M %p").to_string(),
-        2..=6 => at.format("%a %-I:%M %p").to_string(),
-        _ if at.year() == now.year() => at.format("%b %-d, %-I:%M %p").to_string(),
-        _ => at.format("%b %-d, %Y, %-I:%M %p").to_string(),
+        0 => at.strftime("Today %-I:%M %p").to_string(),
+        1 => at.strftime("Tomorrow %-I:%M %p").to_string(),
+        2..=6 => at.strftime("%a %-I:%M %p").to_string(),
+        _ if at.year() == now.year() => at.strftime("%b %-d, %-I:%M %p").to_string(),
+        _ => at.strftime("%b %-d, %Y, %-I:%M %p").to_string(),
     }
 }
 
@@ -208,11 +213,15 @@ impl SnoozeStore {
 mod tests {
     use super::*;
 
-    fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Local> {
-        Local.with_ymd_and_hms(y, m, d, h, min, 0).single().unwrap()
+    fn at(y: i16, m: i8, d: i8, h: i8, min: i8) -> ZonedDateTime {
+        Date::new(y, m, d)
+            .unwrap()
+            .at(h, min, 0, 0)
+            .to_zoned_datetime(TimeZone::system())
+            .unwrap()
     }
 
-    fn labels(now: DateTime<Local>) -> Vec<&'static str> {
+    fn labels(now: &ZonedDateTime) -> Vec<&'static str> {
         presets(now).into_iter().map(|(label, _)| label).collect()
     }
 
@@ -220,10 +229,10 @@ mod tests {
     fn midweek_morning_offers_all_four() {
         let now = at(2026, 11, 25, 9, 0); // Wednesday
         assert_eq!(
-            labels(now),
+            labels(&now),
             ["Later today", "Tomorrow", "This weekend", "Next week"]
         );
-        let times: Vec<_> = presets(now).into_iter().map(|(_, t)| t).collect();
+        let times: Vec<_> = presets(&now).into_iter().map(|(_, t)| t).collect();
         assert_eq!(times[0], at(2026, 11, 25, 18, 0));
         assert_eq!(times[1], at(2026, 11, 26, 8, 0));
         assert_eq!(times[2], at(2026, 11, 28, 8, 0)); // Saturday
@@ -232,55 +241,61 @@ mod tests {
 
     #[test]
     fn later_today_disappears_in_the_afternoon() {
-        assert!(!labels(at(2026, 11, 25, 15, 0)).contains(&"Later today"));
-        assert!(labels(at(2026, 11, 25, 14, 59)).contains(&"Later today"));
+        assert!(!labels(&at(2026, 11, 25, 15, 0)).contains(&"Later today"));
+        assert!(labels(&at(2026, 11, 25, 14, 59)).contains(&"Later today"));
     }
 
     #[test]
     fn coinciding_choices_are_listed_once() {
         // Friday: tomorrow *is* the weekend.
-        let friday = labels(at(2026, 11, 27, 9, 0));
+        let friday = labels(&at(2026, 11, 27, 9, 0));
         assert!(friday.contains(&"Tomorrow") && !friday.contains(&"This weekend"));
         // Saturday and Sunday have no "this weekend"; Sunday's tomorrow is next week.
-        assert!(!labels(at(2026, 11, 28, 9, 0)).contains(&"This weekend"));
-        let sunday = labels(at(2026, 11, 29, 9, 0));
+        assert!(!labels(&at(2026, 11, 28, 9, 0)).contains(&"This weekend"));
+        let sunday = labels(&at(2026, 11, 29, 9, 0));
         assert!(sunday.contains(&"Tomorrow") && !sunday.contains(&"Next week"));
         // Monday's "next week" is a full week away.
-        let monday = presets(at(2026, 11, 30, 9, 0));
+        let monday = presets(&at(2026, 11, 30, 9, 0));
         assert_eq!(monday.last().unwrap().1, at(2026, 12, 7, 8, 0));
     }
 
     #[test]
     fn every_preset_lies_in_the_future() {
         let now = at(2026, 11, 25, 23, 59);
-        assert!(presets(now).iter().all(|(_, t)| *t > now));
+        assert!(presets(&now).iter().all(|(_, t)| *t > now));
     }
 
     #[test]
     fn custom_times_are_validated() {
         let now = at(2026, 11, 25, 12, 0);
         assert_eq!(
-            custom_time(2026, 11, 26, 9, 30, now).unwrap(),
+            custom_time(2026, 11, 26, 9, 30, &now).unwrap(),
             at(2026, 11, 26, 9, 30)
         );
-        assert!(custom_time(2026, 11, 25, 12, 0, now).is_err());
-        assert!(custom_time(2026, 11, 24, 12, 0, now).is_err());
-        assert!(custom_time(2026, 2, 30, 12, 0, now).is_err());
-        assert!(custom_time(2026, 12, 1, 24, 0, now).is_err());
+        assert!(custom_time(2026, 11, 25, 12, 0, &now).is_err());
+        assert!(custom_time(2026, 11, 24, 12, 0, &now).is_err());
+        assert!(custom_time(2026, 2, 30, 12, 0, &now).is_err());
+        assert!(custom_time(2026, 12, 1, 24, 0, &now).is_err());
     }
 
     #[test]
     fn wake_times_read_naturally() {
         let now = at(2026, 11, 25, 9, 0);
-        assert_eq!(describe_wake(at(2026, 11, 25, 18, 0), now), "Today 6:00 PM");
         assert_eq!(
-            describe_wake(at(2026, 11, 26, 8, 0), now),
+            describe_wake(&at(2026, 11, 25, 18, 0), &now),
+            "Today 6:00 PM"
+        );
+        assert_eq!(
+            describe_wake(&at(2026, 11, 26, 8, 0), &now),
             "Tomorrow 8:00 AM"
         );
-        assert_eq!(describe_wake(at(2026, 11, 28, 8, 0), now), "Sat 8:00 AM");
-        assert_eq!(describe_wake(at(2026, 12, 7, 8, 0), now), "Dec 7, 8:00 AM");
+        assert_eq!(describe_wake(&at(2026, 11, 28, 8, 0), &now), "Sat 8:00 AM");
         assert_eq!(
-            describe_wake(at(2027, 1, 4, 8, 0), now),
+            describe_wake(&at(2026, 12, 7, 8, 0), &now),
+            "Dec 7, 8:00 AM"
+        );
+        assert_eq!(
+            describe_wake(&at(2027, 1, 4, 8, 0), &now),
             "Jan 4, 2027, 8:00 AM"
         );
     }

@@ -288,9 +288,7 @@ impl GmailClient {
             if status.is_success() {
                 match response.bytes().await {
                     Ok(bytes) => return Ok(bytes),
-                    Err(_)
-                        if spec.policy == RetryPolicy::Idempotent && attempt < MAX_ATTEMPTS =>
-                    {
+                    Err(_) if spec.policy == RetryPolicy::Idempotent && attempt < MAX_ATTEMPTS => {
                         // A GET can be repeated safely when the response body is truncated
                         // after a successful status line.
                         tokio::time::sleep(backoff(attempt, None)).await;
@@ -694,14 +692,25 @@ mod tests {
     #[test]
     fn google_rate_limit_reasons_are_read_from_structured_error_details() {
         let rate_limit = r#"{"error":{"message":"Rate limited","errors":[{"domain":"usageLimits","reason":"rateLimitExceeded"}]}}"#;
-        let user_limit =
-            r#"{"error":{"message":"User rate limited","errors":[{"reason":"userRateLimitExceeded"}]}}"#;
+        let user_limit = r#"{"error":{"message":"User rate limited","errors":[{"reason":"userRateLimitExceeded"}]}}"#;
         let forbidden =
             r#"{"error":{"message":"Not allowed","errors":[{"reason":"domainPolicy"}]}}"#;
-        assert!(is_google_rate_limit_error(StatusCode::FORBIDDEN, rate_limit));
-        assert!(is_google_rate_limit_error(StatusCode::FORBIDDEN, user_limit));
-        assert!(!is_google_rate_limit_error(StatusCode::FORBIDDEN, forbidden));
-        assert!(!is_google_rate_limit_error(StatusCode::INTERNAL_SERVER_ERROR, rate_limit));
+        assert!(is_google_rate_limit_error(
+            StatusCode::FORBIDDEN,
+            rate_limit
+        ));
+        assert!(is_google_rate_limit_error(
+            StatusCode::FORBIDDEN,
+            user_limit
+        ));
+        assert!(!is_google_rate_limit_error(
+            StatusCode::FORBIDDEN,
+            forbidden
+        ));
+        assert!(!is_google_rate_limit_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            rate_limit
+        ));
     }
 
     #[test]

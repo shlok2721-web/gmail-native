@@ -736,7 +736,7 @@ pub async fn load_body(
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::Timestamp;
 
     #[test]
     fn batches_come_off_the_front_in_threes_and_the_state_knows_when_it_is_done() {
@@ -770,7 +770,7 @@ mod tests {
             participants: Vec::new(),
             subject: id.to_owned(),
             snippet: String::new(),
-            last_message_at: Utc::now(),
+            last_message_at: Timestamp::now(),
             message_count: 1,
             unread: false,
             starred: false,

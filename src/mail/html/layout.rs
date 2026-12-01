@@ -981,16 +981,13 @@ mod tests {
             bounded_table_span(&attrs, "colspan", 6, MAX_TABLE_COLUMNS),
             6
         );
-        assert_eq!(
-            bounded_table_span(&attrs, "rowspan", 3, MAX_TABLE_ROWS),
-            1
-        );
+        assert_eq!(bounded_table_span(&attrs, "rowspan", 3, MAX_TABLE_ROWS), 1);
         let zero = vec![("rowspan".to_owned(), "0".to_owned())];
+        assert_eq!(bounded_table_span(&zero, "rowspan", 5, MAX_TABLE_ROWS), 1);
         assert_eq!(
-            bounded_table_span(&zero, "rowspan", 5, MAX_TABLE_ROWS),
+            bounded_table_span(&zero, "colspan", 5, MAX_TABLE_COLUMNS),
             1
         );
-        assert_eq!(bounded_table_span(&zero, "colspan", 5, MAX_TABLE_COLUMNS), 1);
         let negative = vec![("colspan".to_owned(), "-2".to_owned())];
         assert_eq!(
             bounded_table_span(&negative, "colspan", 5, MAX_TABLE_COLUMNS),

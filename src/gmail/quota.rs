@@ -39,9 +39,9 @@ pub fn quota_cost(method: &Method, path: &str, query: &[(&str, &str)]) -> u32 {
         }
         ["threads", _] => 20, // delete
         ["threads", _, "trash"] => 20,
-        ["threads", _, _] => 10, // modify, untrash
+        ["threads", _, _] => 10,  // modify, untrash
         ["messages"] if get => 5, // list
-        ["messages"] => 25, // insert / import
+        ["messages"] => 25,       // insert / import
         ["messages", "send"] => 100,
         ["messages", "batchModify" | "batchDelete"] => 50,
         ["messages", "import" | "insert"] => 25,
@@ -89,9 +89,9 @@ pub fn quota_cost(method: &Method, path: &str, query: &[(&str, &str)]) -> u32 {
 /// `format` is FULL by default for these Gmail get methods. Only an explicit
 /// metadata/minimal request qualifies for the lower quota cost.
 fn has_lightweight_format(query: &[(&str, &str)]) -> bool {
-    query.iter().any(|(key, value)| {
-        *key == "format" && matches!(*value, "metadata" | "minimal")
-    })
+    query
+        .iter()
+        .any(|(key, value)| *key == "format" && matches!(*value, "metadata" | "minimal"))
 }
 
 /// The pure part: a token bucket measured in quota units.
@@ -197,7 +197,11 @@ mod tests {
         assert_eq!(c(Method::GET, "/users/me/messages", &[]), 5);
         assert_eq!(c(Method::GET, "/users/me/messages/abc", &[]), 60);
         assert_eq!(
-            c(Method::GET, "/users/me/messages/abc", &[("format", "metadata")]),
+            c(
+                Method::GET,
+                "/users/me/messages/abc",
+                &[("format", "metadata")]
+            ),
             20
         );
         assert_eq!(
@@ -209,11 +213,7 @@ mod tests {
             60
         );
         assert_eq!(
-            c(
-                Method::GET,
-                "/users/me/messages/abc/attachments/part",
-                &[]
-            ),
+            c(Method::GET, "/users/me/messages/abc/attachments/part", &[]),
             20
         );
         assert_eq!(c(Method::DELETE, "/users/me/messages/abc", &[]), 10);

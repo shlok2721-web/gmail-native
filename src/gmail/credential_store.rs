@@ -114,7 +114,7 @@ pub fn choose(
 pub async fn save(client: &OAuthClient) -> Result<()> {
     let json = encode(client).ok_or(crate::errors::AppError::Decode)?;
     blocking(move || {
-        keyring::Entry::new(SERVICE, ENTRY_USER)
+        crate::secret_store::entry(SERVICE, ENTRY_USER)
             .and_then(|entry| entry.set_password(&json))
             .map_err(from_keyring)
     })
@@ -123,10 +123,10 @@ pub async fn save(client: &OAuthClient) -> Result<()> {
 
 pub async fn load() -> Result<Option<OAuthClient>> {
     blocking(|| {
-        let entry = keyring::Entry::new(SERVICE, ENTRY_USER).map_err(from_keyring)?;
+        let entry = crate::secret_store::entry(SERVICE, ENTRY_USER).map_err(from_keyring)?;
         match entry.get_password() {
             Ok(text) => Ok(decode(&text)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(crate::secret_store::Error::NoEntry) => Ok(None),
             Err(error) => Err(from_keyring(error)),
         }
     })
@@ -135,9 +135,9 @@ pub async fn load() -> Result<Option<OAuthClient>> {
 
 pub async fn delete() -> Result<()> {
     blocking(|| {
-        let entry = keyring::Entry::new(SERVICE, ENTRY_USER).map_err(from_keyring)?;
+        let entry = crate::secret_store::entry(SERVICE, ENTRY_USER).map_err(from_keyring)?;
         match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(crate::secret_store::Error::NoEntry) => Ok(()),
             Err(error) => Err(from_keyring(error)),
         }
     })

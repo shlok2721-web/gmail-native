@@ -272,7 +272,7 @@ impl SimpleComponent for Header {
         }
         for entry in self.accounts.iter().filter(|e| {
             open.as_deref()
-                .map_or(true, |o| !o.eq_ignore_ascii_case(&e.email))
+                .is_none_or(|o| !o.eq_ignore_ascii_case(&e.email))
         }) {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             let small = adw::Avatar::new(28, Some(&entry.display_name), true);

@@ -1,0 +1,34 @@
+version: 2
+
+updates:
+  # Rust dependencies declared in Cargo.toml.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "rust"
+
+  # GitHub Actions used by the workflows in this repo. Every action reference is
+  # pinned to a commit SHA (see CHANGES-SECURITY.md / the Scorecard "Pinned-
+  # Dependencies" check), so this is also what keeps those SHAs from going stale
+  # — including dtolnay/rust-toolchain@<sha>, which carries no version tag of its
+  # own and so has no other update path.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "github-actions"

@@ -120,7 +120,14 @@ async fn fetch_remote_image(url: String) -> Result<Vec<u8>, String> {
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .map(|value| value.split(';').next().unwrap_or_default().trim().to_ascii_lowercase());
+        .map(|value| {
+            value
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        });
     if let Some(mime) = mime.as_deref() {
         // Some image hosts omit Content-Type or use application/octet-stream. Those cases
         // are still safe to try because GdkTexture must successfully decode the bytes.

@@ -10,7 +10,7 @@ use relm4::{adw, gtk};
 use super::message_card::{self, OnCompose, OnDownload};
 use crate::models::action::ThreadAction;
 use crate::models::body::MessageBody;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::models::draft::ComposeAction;
 use crate::models::label::{check_state, CheckState, Label, LabelEdit, LabelId};
@@ -67,7 +67,7 @@ pub enum ConversationInput {
 pub enum ConversationOutput {
     Back,
     Action(ThreadAction),
-    Snooze(DateTime<Utc>),
+    Snooze(Timestamp),
     EditLabels(LabelEdit),
     CreateLabel(String),
     /// Reply, reply-all or forward the message with this id.

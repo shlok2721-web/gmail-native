@@ -347,7 +347,9 @@ fn parse_edge<'i, 't>(
     let token = input.next()?.clone();
     let value = match token {
         Token::Number { value: 0.0, .. } => 0.0,
-        Token::Dimension { value, ref unit, .. } if value.is_finite() => {
+        Token::Dimension {
+            value, ref unit, ..
+        } if value.is_finite() => {
             if unit.eq_ignore_ascii_case("px") {
                 value
             } else if unit.eq_ignore_ascii_case("pt") {
@@ -606,7 +608,10 @@ mod tests {
     #[test]
     fn rejects_background_images_and_bounds_spacing() {
         let mut style = Computed::default();
-        apply(&mut style, "background: url(https://example.org/a.png); padding: 999px");
+        apply(
+            &mut style,
+            "background: url(https://example.org/a.png); padding: 999px",
+        );
         assert!(style.background.is_none());
         assert_eq!(
             style.padding,
@@ -618,5 +623,4 @@ mod tests {
             }
         );
     }
-
 }

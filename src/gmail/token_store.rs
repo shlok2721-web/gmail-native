@@ -13,15 +13,14 @@ pub(super) fn keyring_error(error: impl std::fmt::Display) -> AppError {
 
 /// Maps a keyring failure to something a person can act on. Neither variant carries a
 /// secret: they describe the D-Bus / Secret Service failure only.
-pub(super) fn from_keyring(error: keyring::Error) -> AppError {
+pub(super) fn from_keyring(error: crate::secret_store::Error) -> AppError {
     match error {
-        keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_) => {
-            AppError::Keyring(
-                "the Secret Service could not be reached. Make sure GNOME Keyring (or KWallet) \
+        crate::secret_store::Error::NoStorageAccess(_)
+        | crate::secret_store::Error::PlatformFailure(_) => AppError::Keyring(
+            "the Secret Service could not be reached. Make sure GNOME Keyring (or KWallet) \
                  is running and unlocked, then try again."
-                    .to_owned(),
-            )
-        }
+                .to_owned(),
+        ),
         other => keyring_error(other),
     }
 }
@@ -40,7 +39,7 @@ where
 pub async fn save(account: &str, refresh_token: &str) -> Result<()> {
     let (account, token) = (account.to_owned(), refresh_token.to_owned());
     blocking(move || {
-        keyring::Entry::new(SERVICE, &account)
+        crate::secret_store::entry(SERVICE, &account)
             .and_then(|entry| entry.set_password(&token))
             .map_err(from_keyring)
     })
@@ -50,10 +49,10 @@ pub async fn save(account: &str, refresh_token: &str) -> Result<()> {
 pub async fn load(account: &str) -> Result<Option<String>> {
     let account = account.to_owned();
     blocking(move || {
-        let entry = keyring::Entry::new(SERVICE, &account).map_err(from_keyring)?;
+        let entry = crate::secret_store::entry(SERVICE, &account).map_err(from_keyring)?;
         match entry.get_password() {
             Ok(token) => Ok(Some(token)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(crate::secret_store::Error::NoEntry) => Ok(None),
             Err(error) => Err(from_keyring(error)),
         }
     })
@@ -63,9 +62,9 @@ pub async fn load(account: &str) -> Result<Option<String>> {
 pub async fn delete(account: &str) -> Result<()> {
     let account = account.to_owned();
     blocking(move || {
-        let entry = keyring::Entry::new(SERVICE, &account).map_err(from_keyring)?;
+        let entry = crate::secret_store::entry(SERVICE, &account).map_err(from_keyring)?;
         match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(crate::secret_store::Error::NoEntry) => Ok(()),
             Err(error) => Err(from_keyring(error)),
         }
     })

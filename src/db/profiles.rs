@@ -17,7 +17,7 @@
 
 use std::path::Path;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::config::Config;
@@ -79,7 +79,7 @@ fn put_on(conn: &Connection, email: &str, png: &[u8]) -> Result<()> {
     conn.execute(
         "INSERT INTO avatars (email, png, saved_at) VALUES (?1, ?2, ?3)
          ON CONFLICT(email) DO UPDATE SET png = excluded.png, saved_at = excluded.saved_at",
-        params![key_of(email), png, Utc::now().timestamp()],
+        params![key_of(email), png, Timestamp::now().as_second()],
     )?;
     Ok(())
 }

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local, Utc};
+use jiff::{Timestamp, ZonedDateTime};
 use relm4::adw::prelude::*;
 use relm4::gtk::{gdk, gio, glib};
 use relm4::prelude::*;
@@ -344,9 +344,9 @@ pub enum WindowInput {
     // M5: snooze
     Snooze {
         ids: Vec<ThreadId>,
-        until: DateTime<Utc>,
+        until: Timestamp,
     },
-    ConversationSnooze(DateTime<Utc>),
+    ConversationSnooze(Timestamp),
     UndoSnooze {
         ids: Vec<ThreadId>,
     },
@@ -1053,7 +1053,7 @@ impl Window {
         let from = choose_identity(&identities, &original)
             .cloned()
             .unwrap_or(default);
-        let offset = *chrono::Local::now().offset();
+        let offset = jiff::tz::TimeZone::system().to_offset(Timestamp::now());
         let message_id = new_message_id(Some(&from.email));
         let seed = match action {
             ComposeAction::Forward => build_forward(&original, &from, offset, message_id),
@@ -1135,7 +1135,7 @@ impl Window {
     /// Remembers addresses for completion; persists only when a new one was learned.
     fn learn(&self, addresses: &[Address]) {
         let me = self.my_addresses();
-        let now = chrono::Utc::now().timestamp();
+        let now = Timestamp::now().as_second();
         let snapshot = {
             let mut contacts = self.contacts.borrow_mut();
             let before = contacts.len();
@@ -1449,7 +1449,7 @@ impl Window {
     fn snooze_threads(
         &mut self,
         ids: Vec<ThreadId>,
-        until: DateTime<Utc>,
+        until: Timestamp,
         sender: &ComponentSender<Self>,
     ) {
         let Some(session) = self.session.clone() else {
@@ -1459,7 +1459,7 @@ impl Window {
             return;
         }
         for id in &ids {
-            self.snoozes.snooze(id.as_str(), until.timestamp());
+            self.snoozes.snooze(id.as_str(), until.as_second());
         }
         self.save_snoozes();
 
@@ -1473,7 +1473,10 @@ impl Window {
             });
         }
 
-        let when = describe_wake(until.with_timezone(&Local), Local::now());
+        let when = describe_wake(
+            &until.to_zoned_datetime(jiff::tz::TimeZone::system()),
+            &ZonedDateTime::now(),
+        );
         let noun = if ids.len() == 1 {
             "Conversation".to_owned()
         } else {
@@ -2298,16 +2301,15 @@ impl SimpleComponent for Window {
                     });
                 }
                 // Another account is still signed in: continue with it.
-                match (self.config.accounts.first().cloned(), self.oauth.clone()) {
-                    (Some(next), Some(oauth)) => {
-                        self.config.account = Some(next.clone());
-                        self.signin
-                            .emit(SignInInput::SetState(SignInState::Busy(format!(
-                                "Switching to {next}…"
-                            ))));
-                        Self::start_restore(next, oauth, &sender);
-                    }
-                    _ => {}
+                if let (Some(next), Some(oauth)) =
+                    (self.config.accounts.first().cloned(), self.oauth.clone())
+                {
+                    self.config.account = Some(next.clone());
+                    self.signin
+                        .emit(SignInInput::SetState(SignInState::Busy(format!(
+                            "Switching to {next}…"
+                        ))));
+                    Self::start_restore(next, oauth, &sender);
                 }
                 self.persist();
                 self.load_accounts(&sender);
@@ -2806,7 +2808,11 @@ impl SimpleComponent for Window {
                 }
                 // A slow request may legitimately span several poll intervals while it
                 // backs off. Never abort it just because the timer fired again.
-                if self.sync_task.as_ref().is_some_and(|task| !task.is_finished()) {
+                if self
+                    .sync_task
+                    .as_ref()
+                    .is_some_and(|task| !task.is_finished())
+                {
                     return;
                 }
                 self.sync_task = None;
@@ -3074,7 +3080,7 @@ impl SimpleComponent for Window {
                 let Some(session) = self.session.clone() else {
                     return;
                 };
-                let due = self.snoozes.due(Utc::now().timestamp());
+                let due = self.snoozes.due(Timestamp::now().as_second());
                 if due.is_empty() {
                     return;
                 }

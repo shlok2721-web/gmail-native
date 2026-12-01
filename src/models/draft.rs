@@ -11,7 +11,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-use chrono::{DateTime, FixedOffset, Utc};
+use jiff::civil::DateTime as CivilDateTime;
+use jiff::tz::Offset;
+use jiff::Timestamp;
 use thiserror::Error;
 
 use super::account::SendAs;
@@ -495,10 +497,10 @@ fn sender_label(from: Option<&Address>) -> String {
 }
 
 /// `On Wed, Nov 25, 2026 at 3:04 PM, Alice <a@x.org> wrote:`
-pub fn attribution(sent_at: DateTime<FixedOffset>, from: Option<&Address>) -> String {
+pub fn attribution(sent_at: CivilDateTime, from: Option<&Address>) -> String {
     format!(
         "On {}, {} wrote:",
-        sent_at.format("%a, %b %-d, %Y at %-I:%M %p"),
+        sent_at.strftime("%a, %b %-d, %Y at %-I:%M %p"),
         sender_label(from)
     )
 }
@@ -574,7 +576,7 @@ pub struct OriginalMessage {
     pub to: Vec<Address>,
     pub cc: Vec<Address>,
     pub subject: String,
-    pub sent_at: DateTime<Utc>,
+    pub sent_at: Timestamp,
     /// Plain-text body.
     pub body: String,
     pub attachment_count: usize,
@@ -753,17 +755,14 @@ pub fn build_reply(
     kind: ComposeAction,
     me: &[String],
     from: &SendAs,
-    offset: FixedOffset,
+    offset: Offset,
     message_id: String,
 ) -> ComposeSeed {
     debug_assert!(kind != ComposeAction::Forward);
     let (to, cc) = reply_recipients(original, kind, me);
     let quoted = format!(
         "{}\n{}",
-        attribution(
-            original.sent_at.with_timezone(&offset),
-            original.from.as_ref()
-        ),
+        attribution(offset.to_datetime(original.sent_at), original.from.as_ref()),
         quote_text(&original.body)
     );
     let draft = Draft {
@@ -783,7 +782,7 @@ pub fn build_reply(
 pub fn build_forward(
     original: &OriginalMessage,
     from: &SendAs,
-    offset: FixedOffset,
+    offset: Offset,
     message_id: String,
 ) -> ComposeSeed {
     let mut quoted = String::from("---------- Forwarded message ---------\n");
@@ -794,10 +793,9 @@ pub fn build_forward(
     quoted.push_str(&format!("From: {from_line}\n"));
     quoted.push_str(&format!(
         "Date: {}\n",
-        original
-            .sent_at
-            .with_timezone(&offset)
-            .format("%a, %b %-d, %Y at %-I:%M %p")
+        offset
+            .to_datetime(original.sent_at)
+            .strftime("%a, %b %-d, %Y at %-I:%M %p")
     ));
     quoted.push_str(&format!("Subject: {}\n", original.subject.trim()));
     if !original.to.is_empty() {
@@ -833,7 +831,6 @@ pub fn build_forward(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     fn addr(raw: &str) -> Address {
         Address::parse(raw).unwrap()
@@ -862,14 +859,18 @@ mod tests {
             to: vec![addr("me@example.com"), addr("Bob <bob@example.net>")],
             cc: vec![addr("carol@example.net"), addr("ME@example.com")],
             subject: "Lunch?".to_owned(),
-            sent_at: Utc.with_ymd_and_hms(2026, 11, 25, 15, 4, 0).unwrap(),
+            sent_at: jiff::civil::date(2026, 11, 25)
+                .at(15, 4, 0, 0)
+                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+                .unwrap()
+                .timestamp(),
             body: "Are you free?\n\n> earlier\nBye".to_owned(),
             attachment_count: 0,
         }
     }
 
-    fn utc() -> FixedOffset {
-        FixedOffset::east_opt(0).unwrap()
+    fn utc() -> Offset {
+        Offset::UTC
     }
 
     // ---- addresses ---------------------------------------------------------------
@@ -974,10 +975,7 @@ mod tests {
 
     #[test]
     fn attribution_line() {
-        let at = Utc
-            .with_ymd_and_hms(2026, 11, 25, 15, 4, 0)
-            .unwrap()
-            .with_timezone(&utc());
+        let at = jiff::civil::date(2026, 11, 25).at(15, 4, 0, 0);
         assert_eq!(
             attribution(at, Some(&addr("Alice <alice@example.org>"))),
             "On Wed, Nov 25, 2026 at 3:04 PM, Alice <alice@example.org> wrote:"

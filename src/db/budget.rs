@@ -230,7 +230,10 @@ mod tests {
         // 50 KiB/s for a window.
         budget.observe(10.0, 500 * 1024);
         let slow = budget.headroom(500 * MB);
-        assert!(slow > 10 * MB, "50 KiB/s over 15 minutes is ~44 MiB, got {slow}");
+        assert!(
+            slow > 10 * MB,
+            "50 KiB/s over 15 minutes is ~44 MiB, got {slow}"
+        );
         // A huge burst cannot push headroom past 30 % of the limit.
         budget.observe(20.0, 500 * 1024 + 900 * MB);
         assert!(budget.headroom(500 * MB) <= 150 * MB);
@@ -266,7 +269,11 @@ mod tests {
     fn target_and_bytes_to_free_follow_the_watermarks() {
         let budget = Budget::new();
         let limit = 100 * MB;
-        assert_eq!(budget.bytes_to_free(100 * MB, limit), 0, "at the limit: nothing yet");
+        assert_eq!(
+            budget.bytes_to_free(100 * MB, limit),
+            0,
+            "at the limit: nothing yet"
+        );
         assert_eq!(budget.bytes_to_free(60 * MB, limit), 0);
         let target = budget.target(limit);
         assert!(target < limit);

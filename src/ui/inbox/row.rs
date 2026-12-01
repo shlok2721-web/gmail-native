@@ -8,7 +8,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use chrono::Local;
+use jiff::ZonedDateTime;
 use relm4::gtk::glib;
 use relm4::gtk::prelude::*;
 use relm4::typed_view::list::RelmListItem;
@@ -269,7 +269,7 @@ impl RelmListItem for ThreadRow {
             .set_label(&thread.participants_display());
         widgets.subject.set_label(&thread.subject);
         widgets.snippet.set_label(&thread.snippet);
-        widgets.date.set_label(&thread.date_display(Local::now()));
+        widgets.date.set_label(&thread.date_display(&ZonedDateTime::now()));
         widgets.attachment.set_visible(thread.has_attachment);
 
         Icon::star(thread.starred).set_on(&widgets.star_image);

@@ -25,7 +25,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use relm4::gtk::glib;
 use relm4::gtk::prelude::*;
 use relm4::prelude::*;
@@ -183,7 +183,7 @@ pub enum InboxInput {
     },
     Snooze {
         ids: Vec<ThreadId>,
-        until: DateTime<Utc>,
+        until: Timestamp,
     },
     /// Optimistic local change; `remove` drops the rows instead of updating them.
     Apply {
@@ -209,7 +209,7 @@ pub enum InboxOutput {
     },
     Snooze {
         ids: Vec<ThreadId>,
-        until: DateTime<Utc>,
+        until: Timestamp,
     },
     EditLabels {
         ids: Vec<ThreadId>,

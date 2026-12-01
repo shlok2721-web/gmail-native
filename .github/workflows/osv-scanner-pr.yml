@@ -7,11 +7,16 @@ on:
     branches: [main]
 
 permissions:
-  actions: read
   contents: read
-  security-events: write
 
 jobs:
   scan-pr:
     name: Detect Newly Introduced Vulnerabilities
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@v2.7.1
+    # A job-level `permissions:` block replaces, rather than adds to, the
+    # workflow-level one above, so every scope this reusable workflow needs
+    # must be restated here.
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1

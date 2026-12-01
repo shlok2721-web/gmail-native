@@ -179,7 +179,12 @@ mod tests {
         conn.execute(
             "INSERT INTO messages (id, thread_id, body_text, body_html, sent_at, cached_at)
              VALUES (?1, ?2, ?3, ?4, 1, 1)",
-            rusqlite::params!["message-1", "thread-1", "plain body", "<p>old sanitized</p>"],
+            rusqlite::params![
+                "message-1",
+                "thread-1",
+                "plain body",
+                "<p>old sanitized</p>"
+            ],
         )
         .expect("insert cached message");
 

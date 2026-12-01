@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use chrono::Local;
+use jiff::tz::TimeZone;
 use relm4::gtk::prelude::*;
 use relm4::gtk::{gdk, glib};
 use relm4::{adw, gtk};
@@ -62,8 +62,8 @@ pub fn build(
     let date = gtk::Label::new(Some(
         &message
             .sent_at
-            .with_timezone(&Local)
-            .format("%a, %b %-d, %Y, %-I:%M %p")
+            .to_zoned_datetime(TimeZone::system())
+            .strftime("%a, %b %-d, %Y, %-I:%M %p")
             .to_string(),
     ));
     date.add_css_class("gm-message-meta");
@@ -211,10 +211,11 @@ fn load_sender_photo(avatar: &adw::Avatar, email: &str) {
     let email = email.to_owned();
     let avatar = avatar.downgrade();
     glib::spawn_future_local(async move {
-        let png = relm4::spawn(async move { crate::services::avatar::sender_thumbnail(&email).await })
-            .await
-            .ok()
-            .flatten();
+        let png =
+            relm4::spawn(async move { crate::services::avatar::sender_thumbnail(&email).await })
+                .await
+                .ok()
+                .flatten();
         let (Some(png), Some(avatar)) = (png, avatar.upgrade()) else {
             return;
         };

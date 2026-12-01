@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -20,9 +20,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
+    # Only the last step (committing automatic Rust fixes back to the branch) needs
+    # write access; everything else only reads the checked-out source.
+    permissions:
+      contents: write
+
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Keep Cargo build output outside repository
         shell: bash
@@ -44,12 +49,12 @@ jobs:
             libdbus-1-dev
 
       - name: Install stable Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable as of 2026-11-29; dtolnay/rust-toolchain has no version tags, so Dependabot/Renovate (configured for github-actions) must refresh this SHA to track new stable Rust releases
         with:
           components: rustfmt, clippy
 
       - name: Cache Rust build
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # Apply automatic source fixes, but do not commit anything until every
       # verification, test, and release-build step has succeeded.
@@ -103,7 +108,7 @@ jobs:
           tar -czf "${APP_NAME}-linux-x86_64.tar.gz" -C dist "${APP_NAME}"
 
       - name: Upload Linux build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gmail-native-linux-x86_64
           path: gmail-native-linux-x86_64.tar.gz
@@ -116,7 +121,7 @@ jobs:
       # another build. This step runs last, after all checks and packaging pass.
       - name: Commit automatic Rust fixes
         if: github.event_name != 'pull_request' && github.actor != 'dependabot[bot]'
-        uses: stefanzweifel/git-auto-commit-action@v5
+        uses: stefanzweifel/git-auto-commit-action@b863ae1933cb653a53c021fe36dbb774e1fb9403 # v5.2.0
         with:
           commit_message: "ci: apply automatic Rust fixes [skip ci]"
           file_pattern: "**/*.rs"

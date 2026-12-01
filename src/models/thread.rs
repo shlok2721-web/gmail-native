@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Datelike, Local, Utc};
+use jiff::{Timestamp, ZonedDateTime};
 
 use super::label::LabelId;
 use super::message::Address;
@@ -34,14 +34,14 @@ pub struct ThreadSummary {
     pub participants: Vec<String>,
     pub subject: String,
     pub snippet: String,
-    pub last_message_at: DateTime<Utc>,
+    pub last_message_at: Timestamp,
     pub message_count: u32,
     pub unread: bool,
     pub starred: bool,
     pub has_attachment: bool,
     pub label_ids: Vec<LabelId>,
     /// When a locally snoozed conversation returns to the inbox (shown in the Snoozed view).
-    pub snoozed_until: Option<DateTime<Utc>>,
+    pub snoozed_until: Option<Timestamp>,
 }
 
 impl ThreadSummary {
@@ -61,10 +61,11 @@ impl ThreadSummary {
 
     /// The right-hand column of a row: the last message's date, or, for a snoozed
     /// conversation, when it comes back.
-    pub fn date_display(&self, now: DateTime<Local>) -> String {
+    pub fn date_display(&self, now: &ZonedDateTime) -> String {
+        let tz = now.time_zone().clone();
         match self.snoozed_until {
-            Some(until) => super::snooze::describe_wake(until.with_timezone(&Local), now),
-            None => format_list_date(self.last_message_at.with_timezone(&Local), now),
+            Some(until) => super::snooze::describe_wake(&until.to_zoned_datetime(tz), now),
+            None => format_list_date(&self.last_message_at.to_zoned_datetime(tz), now),
         }
     }
 }
@@ -164,17 +165,14 @@ pub fn merge_refreshed(fresh: Vec<ThreadSummary>, old: &[ThreadSummary]) -> Vec<
 
 /// Gmail-style list timestamp: time today, "Yesterday", weekday this week,
 /// then "Nov 18", then "Nov 18, 2025" for previous years.
-pub fn format_list_date(date: DateTime<Local>, now: DateTime<Local>) -> String {
-    let days = now
-        .date_naive()
-        .signed_duration_since(date.date_naive())
-        .num_days();
+pub fn format_list_date(date: &ZonedDateTime, now: &ZonedDateTime) -> String {
+    let days = (now.date() - date.date()).get_days();
     match days {
-        0 => date.format("%-I:%M %p").to_string(),
+        0 => date.strftime("%-I:%M %p").to_string(),
         1 => "Yesterday".to_owned(),
-        2..=6 => date.format("%a").to_string(),
-        _ if date.year() == now.year() => date.format("%b %-d").to_string(),
-        _ => date.format("%b %-d, %Y").to_string(),
+        2..=6 => date.strftime("%a").to_string(),
+        _ if date.year() == now.year() => date.strftime("%b %-d").to_string(),
+        _ => date.strftime("%b %-d, %Y").to_string(),
     }
 }
 
@@ -193,7 +191,6 @@ pub fn group_thousands(n: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     fn row(id: &str, minutes_ago: i64) -> ThreadSummary {
         ThreadSummary {
@@ -201,8 +198,7 @@ mod tests {
             participants: Vec::new(),
             subject: id.to_owned(),
             snippet: String::new(),
-            last_message_at: DateTime::<Utc>::from_timestamp(1_700_000_000 - minutes_ago * 60, 0)
-                .unwrap(),
+            last_message_at: Timestamp::from_second(1_700_000_000 - minutes_ago * 60).unwrap(),
             message_count: 1,
             unread: false,
             starred: false,
@@ -258,20 +254,30 @@ mod tests {
         assert_eq!(loaded_label(63, 40), "63");
     }
 
-    fn at(y: i32, m: u32, d: u32, h: u32, min: u32) -> DateTime<Local> {
-        Local.with_ymd_and_hms(y, m, d, h, min, 0).single().unwrap()
+    fn at(y: i16, m: i8, d: i8, h: i8, min: i8) -> ZonedDateTime {
+        jiff::civil::Date::new(y, m, d)
+            .unwrap()
+            .at(h, min, 0, 0)
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .unwrap()
     }
 
     #[test]
     fn list_dates_follow_gmail_rules() {
         let now = at(2026, 11, 25, 12, 0); // a Wednesday
-        assert_eq!(format_list_date(at(2026, 11, 25, 10, 42), now), "10:42 AM");
-        assert_eq!(format_list_date(at(2026, 11, 25, 16, 5), now), "4:05 PM");
-        assert_eq!(format_list_date(at(2026, 11, 24, 23, 0), now), "Yesterday");
-        assert_eq!(format_list_date(at(2026, 11, 22, 9, 0), now), "Sun");
-        assert_eq!(format_list_date(at(2026, 11, 10, 9, 0), now), "Nov 10");
         assert_eq!(
-            format_list_date(at(2025, 12, 31, 9, 0), now),
+            format_list_date(&at(2026, 11, 25, 10, 42), &now),
+            "10:42 AM"
+        );
+        assert_eq!(format_list_date(&at(2026, 11, 25, 16, 5), &now), "4:05 PM");
+        assert_eq!(
+            format_list_date(&at(2026, 11, 24, 23, 0), &now),
+            "Yesterday"
+        );
+        assert_eq!(format_list_date(&at(2026, 11, 22, 9, 0), &now), "Sun");
+        assert_eq!(format_list_date(&at(2026, 11, 10, 9, 0), &now), "Nov 10");
+        assert_eq!(
+            format_list_date(&at(2025, 12, 31, 9, 0), &now),
             "Dec 31, 2025"
         );
     }

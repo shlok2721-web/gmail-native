@@ -36,19 +36,28 @@ pub fn decode_clipboard_html(bytes: &[u8]) -> String {
         decode_utf16(rest, u16::from_le_bytes)
     } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         decode_utf16(rest, u16::from_be_bytes)
-    } else if bytes.len() >= 4 && bytes.len() % 2 == 0 && bytes[1] == 0 && bytes[3] == 0 && bytes[0] != 0 {
+    } else if bytes.len() >= 4
+        && bytes.len().is_multiple_of(2)
+        && bytes[1] == 0
+        && bytes[3] == 0
+        && bytes[0] != 0
+    {
         // No BOM, but ASCII text in UTF-16LE looks like `<\0h\0t\0...`.
         decode_utf16(bytes, u16::from_le_bytes)
     } else {
-        String::from_utf8_lossy(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)).into_owned()
+        String::from_utf8_lossy(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes))
+            .into_owned()
     };
     strip_clipboard_wrapper(&text)
 }
 
 fn decode_utf16(bytes: &[u8], read: fn([u8; 2]) -> u16) -> String {
+    // A trailing odd byte is ignored, exactly as with `chunks_exact`.
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|pair| read([pair[0], pair[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| read(*pair))
         .collect();
     String::from_utf16_lossy(&units)
 }
@@ -86,9 +95,24 @@ pub fn looks_like_html_source(text: &str) -> bool {
 /// should still paste as plain text, not switch the whole message to HTML.
 pub fn has_structure(html: &str) -> bool {
     let lower = html.to_ascii_lowercase();
-    let any = ["<img", "<table", "<ul", "<ol", "<blockquote", "<hr", "<a ", "<h1", "<h2", "<h3", "<h4", "<h5", "<h6", "<pre"]
-        .iter()
-        .any(|tag| lower.contains(tag));
+    let any = [
+        "<img",
+        "<table",
+        "<ul",
+        "<ol",
+        "<blockquote",
+        "<hr",
+        "<a ",
+        "<h1",
+        "<h2",
+        "<h3",
+        "<h4",
+        "<h5",
+        "<h6",
+        "<pre",
+    ]
+    .iter()
+    .any(|tag| lower.contains(tag));
     let blocks = lower.matches("<p").count() + lower.matches("<div").count();
     any || blocks >= 3
 }
@@ -165,13 +189,21 @@ mod tests {
     fn page_styles_are_inlined_and_variables_resolved() {
         let rich = prepare(PAGE).expect("formatted body");
         assert!(rich.html.contains("max-width"), "{}", rich.html);
-        assert!(rich.html.contains("#26332e"), "var(--ink) must resolve: {}", rich.html);
+        assert!(
+            rich.html.contains("#26332e"),
+            "var(--ink) must resolve: {}",
+            rich.html
+        );
         assert!(rich.html.contains("letter-spacing"), "{}", rich.html);
         assert!(!rich.html.contains("var("));
         assert!(!rich.html.contains("<style") && !rich.html.contains("<script"));
         assert!(rich.html.contains("https://images.unsplash.com/photo-1"));
         assert!(rich.text.contains("Where the world slows down"));
-        assert!(!rich.text.contains("<"), "the text twin has no markup: {}", rich.text);
+        assert!(
+            !rich.text.contains("<"),
+            "the text twin has no markup: {}",
+            rich.text
+        );
     }
 
     #[test]
@@ -186,22 +218,37 @@ mod tests {
 
     #[test]
     fn utf8_utf16_and_cf_html_clipboards_decode() {
-        assert_eq!(decode_clipboard_html("<p>héllo</p>".as_bytes()), "<p>héllo</p>");
+        assert_eq!(
+            decode_clipboard_html("<p>héllo</p>".as_bytes()),
+            "<p>héllo</p>"
+        );
         let mut le = vec![0xFF, 0xFE];
         le.extend("<p>héllo</p>".encode_utf16().flat_map(u16::to_le_bytes));
         assert_eq!(decode_clipboard_html(&le), "<p>héllo</p>");
-        let bare: Vec<u8> = "<p>hi</p>".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let bare: Vec<u8> = "<p>hi</p>"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
         assert_eq!(decode_clipboard_html(&bare), "<p>hi</p>");
         let wrapped = "Version:0.9\r\nStartHTML:0000\r\n<html><body><!--StartFragment--><b>x</b><!--EndFragment--></body></html>";
-        assert_eq!(decode_clipboard_html(wrapped.as_bytes()), "<html><body><b>x</b></body></html>");
+        assert_eq!(
+            decode_clipboard_html(wrapped.as_bytes()),
+            "<html><body><b>x</b></body></html>"
+        );
     }
 
     #[test]
     fn html_source_is_recognised_but_ordinary_text_is_not() {
-        assert!(looks_like_html_source("\n  <!DOCTYPE html>\n<html><body>x</body></html>"));
-        assert!(looks_like_html_source("<html lang=en><body>hello there</body></html>"));
+        assert!(looks_like_html_source(
+            "\n  <!DOCTYPE html>\n<html><body>x</body></html>"
+        ));
+        assert!(looks_like_html_source(
+            "<html lang=en><body>hello there</body></html>"
+        ));
         assert!(!looks_like_html_source("<b>just one tag</b> in a sentence"));
-        assert!(!looks_like_html_source("Write <html> to start a page, said the tutorial."));
+        assert!(!looks_like_html_source(
+            "Write <html> to start a page, said the tutorial."
+        ));
         assert!(!looks_like_html_source("<html>"));
     }
 

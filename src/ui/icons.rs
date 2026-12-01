@@ -467,7 +467,7 @@ fn unpack_bundled_pack(base: &Path) -> Option<PathBuf> {
         }
     };
     for (stem, text) in bundled_icons::ICONS {
-        write_if_changed(dir.join(format!("{stem}.svg")), *text);
+        write_if_changed(dir.join(format!("{stem}.svg")), text);
     }
     write_if_changed(
         app_dir.join(format!("{}.svg", bundled_icons::APP_ICON_NAME)),
@@ -612,7 +612,9 @@ fn builtin_svg(icon: Icon) -> Option<String> {
             if !meta.is_file() || meta.len() > MAX_OVERRIDE_BYTES {
                 return None;
             }
-            fs::read_to_string(path).ok().filter(|text| text.contains("<svg"))
+            fs::read_to_string(path)
+                .ok()
+                .filter(|text| text.contains("<svg"))
         })
     });
     on_disk.or_else(|| {
@@ -877,7 +879,8 @@ mod tests {
         let dir = scratch_dir("artwork");
         initialize_icon_placeholders(&dir).unwrap();
         for icon in Icon::ALL {
-            let text = fs::read_to_string(dir.join(format!("{}.png.inactive", icon.stem()))).unwrap();
+            let text =
+                fs::read_to_string(dir.join(format!("{}.png.inactive", icon.stem()))).unwrap();
             assert!(text.contains("<svg"), "{:?} shell is not an SVG", icon);
         }
         // The icon from the report: it must hold the bundled glyph, not nothing.

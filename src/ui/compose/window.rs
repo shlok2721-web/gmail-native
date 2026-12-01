@@ -566,7 +566,8 @@ impl SimpleComponent for ComposeWindow {
                         rich.html,
                         outgoing::text_to_html(&suffix)
                     );
-                    (page.len() <= MAX_HTML_BYTES).then(|| (page, join(&prefix, &rich.text, &suffix)))
+                    (page.len() <= MAX_HTML_BYTES)
+                        .then(|| (page, join(&prefix, &rich.text, &suffix)))
                 });
                 match combined {
                     Some((page, plain)) => {
@@ -604,7 +605,10 @@ impl SimpleComponent for ComposeWindow {
             }
 
             ComposeInput::MarkdownToggled(enabled) => {
-                if self.phase == Phase::Editing && self.rich_html.is_none() && self.markdown != enabled {
+                if self.phase == Phase::Editing
+                    && self.rich_html.is_none()
+                    && self.markdown != enabled
+                {
                     self.markdown = enabled;
                     // The toggle affects the MIME representation, so it is part of the
                     // autosaved draft even when the text itself did not change.

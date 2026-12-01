@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use super::client::{gather_bounded, require_valid_id, BoxFuture, GmailClient};
 use super::models::{decode_entities, MessageResource, ThreadList, ThreadResource};
@@ -332,13 +332,13 @@ fn collect_summaries(
     Ok((threads, seen))
 }
 
-fn sent_at(message: &MessageResource) -> DateTime<Utc> {
+fn sent_at(message: &MessageResource) -> Timestamp {
     message
         .internal_date
         .as_deref()
         .and_then(|ms| ms.parse::<i64>().ok())
-        .and_then(DateTime::<Utc>::from_timestamp_millis)
-        .unwrap_or(DateTime::<Utc>::UNIX_EPOCH)
+        .and_then(|ms| Timestamp::from_millisecond(ms).ok())
+        .unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
 fn clean_snippet(message: &MessageResource) -> String {
@@ -358,7 +358,10 @@ fn subject_of(thread: &ThreadResource) -> String {
 pub fn summarize(thread: &ThreadResource, me: &str) -> Option<ThreadSummary> {
     // Gmail normally returns messages chronologically, but do not rely on array order:
     // the newest message controls both the inbox snippet and its ordering timestamp.
-    let last = thread.messages.iter().max_by_key(|message| sent_at(message))?;
+    let last = thread
+        .messages
+        .iter()
+        .max_by_key(|message| sent_at(message))?;
     let last_message_at = sent_at(last);
 
     let mut seen: Vec<String> = Vec::new();
@@ -526,7 +529,8 @@ mod tests {
 
     #[test]
     fn an_empty_thread_response_fails_instead_of_silently_hiding_a_row() {
-        let empty: ThreadResource = serde_json::from_str(r#"{"id":"empty","messages":[]}"#).unwrap();
+        let empty: ThreadResource =
+            serde_json::from_str(r#"{"id":"empty","messages":[]}"#).unwrap();
         assert!(matches!(
             collect_summaries(vec![Some(Ok(empty))], "me@example.com"),
             Err(AppError::Decode)
