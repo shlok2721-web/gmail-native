@@ -390,7 +390,7 @@ HTML-sanitizer and CSS-parser tests. CI runs this, `cargo clippy -- -D warnings`
 ---
 ## Licence 
 
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm--Noncommercial-blue.svg)](https://polyformproject.org/licenses/noncommercial/1.0.0)
 
 ---
 
