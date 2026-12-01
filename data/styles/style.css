@@ -65,20 +65,20 @@ button.gm-compose {
   margin: 4px 0 8px 4px;
   border-radius: 18px;
   font-weight: 600;
-  color: @window_fg_color;
+  color: @gm_compose_fg;
   background-image: none;
-  background-color: mix(@window_bg_color, @accent_bg_color, 0.34);
+  background-color: @gm_compose_bg;
   box-shadow: 0 1px 3px alpha(black, 0.30);
   transition: background-color 150ms ease, box-shadow 150ms ease;
 }
 
 button.gm-compose:hover {
-  background-color: mix(@window_bg_color, @accent_bg_color, 0.46);
+  background-color: @gm_compose_bg_hover;
   box-shadow: 0 3px 10px alpha(black, 0.40);
 }
 
 button.gm-compose:active {
-  background-color: mix(@window_bg_color, @accent_bg_color, 0.56);
+  background-color: @gm_compose_bg_active;
 }
 
 list.gm-nav {
@@ -100,7 +100,7 @@ list.gm-nav > row:hover {
 list.gm-nav > row:selected {
   font-weight: 700;
   color: @window_fg_color;
-  background-color: mix(@window_bg_color, @accent_bg_color, 0.26);
+  background-color: @gm_nav_selected_bg;
 }
 
 /* The icons carry their own colours; do not fade them. */
@@ -363,7 +363,7 @@ listview.gm-thread-list > row {
  * not just Adwaita's faint default, because there is no separate focus ring yet. */
 listview.gm-thread-list > row:selected,
 listview.gm-thread-list > row:selected:hover {
-  background-color: alpha(@accent_bg_color, 0.16);
+  background-color: @gm_row_selected_bg;
   box-shadow: inset 3px 0 0 0 @accent_bg_color;
 }
 
@@ -373,7 +373,7 @@ listview.gm-thread-list > row:selected .gm-subject {
 }
 
 listview.gm-thread-list:focus-within > row:selected {
-  background-color: alpha(@accent_bg_color, 0.20);
+  background-color: @gm_row_selected_focus;
 }
 
 /* ---------- Shortcut reference (M5) ------------------------------------------ */
@@ -542,11 +542,11 @@ paned .gm-conversation-title {
   min-height: 1px;
 }
 .gm-html-body .gm-html-image-alt {
-  color: #263747;
-  background-color: alpha(#d6b779, 0.18);
+  color: #444444;
+  background-color: alpha(#000000, 0.05);
   font-size: 12px;
   padding: 7px 9px;
-  border: 1px dashed alpha(#263747, 0.28);
+  border: 1px dashed alpha(#000000, 0.28);
   border-radius: 5px;
 }
 .gm-html-body .gm-image-consent {

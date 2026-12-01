@@ -14,28 +14,28 @@
 @define-color gm_grey     #9aa0a6;
 
 /* Surfaces */
-@define-color window_bg_color          #0a0a0a;
-@define-color window_fg_color          #ececec;
-@define-color view_bg_color            #141414;
-@define-color view_fg_color            #ececec;
-@define-color headerbar_bg_color       #0a0a0a;
-@define-color headerbar_fg_color       #ececec;
-@define-color headerbar_border_color   #0a0a0a;
-@define-color headerbar_backdrop_color #0a0a0a;
+@define-color window_bg_color          #0d0d0d;
+@define-color window_fg_color          #f2f2f2;
+@define-color view_bg_color            #181818;
+@define-color view_fg_color            #f2f2f2;
+@define-color headerbar_bg_color       #0d0d0d;
+@define-color headerbar_fg_color       #f2f2f2;
+@define-color headerbar_border_color   #0d0d0d;
+@define-color headerbar_backdrop_color #0d0d0d;
 @define-color headerbar_shade_color    rgba(0, 0, 0, 0.5);
 @define-color headerbar_darker_shade_color rgba(0, 0, 0, 0.6);
-@define-color sidebar_bg_color          #0a0a0a;
-@define-color sidebar_fg_color          #ececec;
-@define-color sidebar_backdrop_color    #0a0a0a;
+@define-color sidebar_bg_color          #0d0d0d;
+@define-color sidebar_fg_color          #f2f2f2;
+@define-color sidebar_backdrop_color    #0d0d0d;
 @define-color sidebar_shade_color       rgba(0, 0, 0, 0.4);
-@define-color secondary_sidebar_bg_color #0a0a0a;
-@define-color card_bg_color            #1a1a1a;
-@define-color card_fg_color            #ececec;
+@define-color secondary_sidebar_bg_color #0d0d0d;
+@define-color card_bg_color            #1e1e1e;
+@define-color card_fg_color            #f2f2f2;
 @define-color card_shade_color         rgba(0, 0, 0, 0.5);
-@define-color dialog_bg_color          #1a1a1a;
-@define-color dialog_fg_color          #ececec;
-@define-color popover_bg_color         #1f1f1f;
-@define-color popover_fg_color         #ececec;
+@define-color dialog_bg_color          #202020;
+@define-color dialog_fg_color          #f2f2f2;
+@define-color popover_bg_color         #262626;
+@define-color popover_fg_color         #f2f2f2;
 @define-color popover_shade_color      rgba(0, 0, 0, 0.4);
 @define-color shade_color              rgba(0, 0, 0, 0.5);
 @define-color scrollbar_outline_color  rgba(0, 0, 0, 0.6);
@@ -58,3 +58,12 @@
 @define-color error_bg_color       #c5221f;
 @define-color error_fg_color       #ffffff;
 @define-color error_color          #f28b82;
+
+/* App-specific surfaces (used by style.css). All pure neutral greys: no red/blue/gold cast. */
+@define-color gm_compose_bg         #e3e3e3;
+@define-color gm_compose_bg_hover   #f0f0f0;
+@define-color gm_compose_bg_active  #ffffff;
+@define-color gm_compose_fg         #1f1f1f;
+@define-color gm_nav_selected_bg    rgba(255, 255, 255, 0.14);
+@define-color gm_row_selected_bg    rgba(255, 255, 255, 0.10);
+@define-color gm_row_selected_focus rgba(255, 255, 255, 0.14);
