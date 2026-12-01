@@ -387,13 +387,6 @@ HTML-sanitizer and CSS-parser tests. CI runs this, `cargo clippy -- -D warnings`
   reached through live Gmail search once the local window is exhausted.
 - Inline `cid:` image bytes are never cached and are refetched when a message reopens.
 
----
-
-## License
-
-This repository does not currently ship an OSS license file; the AppStream metadata marks
-the project license as proprietary (`LicenseRef-proprietary`) pending a decision on an
-open-source license. Until a `LICENSE` file is added, all rights are reserved by the author.
 
 ---
 
