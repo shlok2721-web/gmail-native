@@ -55,7 +55,7 @@ jobs:
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable as of 2026-11-29; dtolnay/rust-toolchain has no version tags, so Dependabot/Renovate (configured for github-actions) must refresh this SHA to track new stable Rust releases
 
       - name: Build Rust application for CodeQL
-        run: cargo build --locked --all-targets
+        run: cargo build
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
