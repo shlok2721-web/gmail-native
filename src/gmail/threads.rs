@@ -233,7 +233,7 @@ impl GmailClient {
                 .iter()
                 .find(|(id, _)| id == thread.id.as_str())
                 .map(|(_, at)| *at);
-            thread.snoozed_until = wake.and_then(|at| DateTime::<Utc>::from_timestamp(at, 0));
+            thread.snoozed_until = wake.and_then(|at| Timestamp::from_second(at).ok());
         }
         match remote_result {
             Ok(page) => {
@@ -559,7 +559,7 @@ mod tests {
         assert_eq!(summary.snippet, "newest");
         assert_eq!(
             summary.last_message_at,
-            DateTime::<Utc>::from_timestamp_millis(1_764_000_600_000).unwrap()
+            Timestamp::from_millisecond(1_764_000_600_000).unwrap()
         );
     }
 

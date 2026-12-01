@@ -102,7 +102,7 @@ fn present_picker(parent: Option<gtk::Window>, on_pick: OnPick) {
     // Start on tomorrow: today's default 8 AM has usually passed.
     if let Ok(tomorrow) = ZonedDateTime::now().date().tomorrow() {
         if let Ok(date) = glib::DateTime::from_local(
-            tomorrow.year(),
+            tomorrow.year().into(),
             tomorrow.month() as i32,
             tomorrow.day() as i32,
             0,
