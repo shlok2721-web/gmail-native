@@ -5,15 +5,6 @@ keeps secrets in your system keyring, so the project treats credential handling,
 storage and HTML rendering as its main attack surface. This document explains what the app
 does to protect your account and data, and how to report a problem.
 
-## Supported Versions
-
-| Version | Supported |
-| ------- | --------- |
-| 0.5.x   | :white_check_mark: |
-| < 0.5   | :x: (pre-release milestones, not published as builds) |
-
-Only the latest `0.5.x` tag receives fixes. There is no long-term support branch yet; once
-`1.0` ships, this table will be updated with a real support window.
 
 ## How the App Protects You
 
