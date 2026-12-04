@@ -19,7 +19,7 @@ bytes = "1"
 
 # OAuth 2.0 Authorization Code + PKCE (implemented directly; small and auditable)
 sha2 = "0.10"
-base64 = "0.22"
+base64 = "0.23"
 rand = "0.8"
 
 # Refresh-token storage in the desktop Secret Service (needs libdbus-1 at build time).
