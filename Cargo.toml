@@ -84,7 +84,7 @@ pulldown-cmark = { version = "0.13.6", default-features = false, features = ["ht
 # that `"0.5"` does not match, which is why the previous pin could not resolve.)
 # 4.2.4 fixed CSS URL-filter bypasses; keep the patched 4.2.5+ line.
 ammonia = "4.2.5"
-cssparser = "0.34"
+cssparser = "0.38"
 html5ever = "0.40"
 markup5ever_rcdom = "0.40"
 
