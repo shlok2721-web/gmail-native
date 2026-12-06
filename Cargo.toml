@@ -39,7 +39,7 @@ relm4 = { version = "0.9", features = ["libadwaita", "gnome_45"] }
 # "macros" (for `#[tokio::main]`) and "process" (to run `notify-send`/relaunch the GUI)
 # are used only by `gmail-native-notifier`; the GTK binary ignores them.
 tokio = { version = "1", features = ["rt", "net", "io-util", "time", "sync", "macros", "process"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-tls", "json", "stream"] }
 serde_json = "1"
 url = "2"
 bytes = "1"
