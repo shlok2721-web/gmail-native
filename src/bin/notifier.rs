@@ -27,11 +27,11 @@
 
 use std::collections::HashMap;
 use std::process::Stdio;
-use std::time::Duration;
 
 use jiff::Timestamp;
 
 use gmail_native::config::Config;
+use gmail_native::errors::AppError;
 use gmail_native::gmail::client::{build_http_client, GmailClient};
 use gmail_native::gmail::credential_store;
 use gmail_native::gmail::threads::ThreadQuery;
@@ -45,11 +45,6 @@ use tokio::process::Command;
 /// click and this process moves on (it does not block the next poll either way, since
 /// each notification is awaited on its own task).
 const NOTIFY_WAIT: &str = "15000";
-
-/// How often the background notifier asks Gmail for new mail. Fixed at 15 seconds for
-/// this process (deliberately *not* read from the GUI's `sync.poll_interval_seconds`,
-/// which the user may have set to minutes), so background delivery is always prompt.
-const POLL_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Consecutive "signed out" answers tolerated before the notifier gives up. A single
 /// transient auth hiccup (token endpoint blip, keyring briefly unavailable) used to
@@ -93,21 +88,21 @@ async fn main() {
     };
 
     let mut known: Option<Seen> = None;
+    // Thread id -> Gmail's `historyId` as of the last successful check. `threads.list`
+    // (10 quota units) reports it per row, so an idle poll costs one cheap call and the
+    // pricier `threads.get` runs only for conversations that are new or changed. That is
+    // what makes a 2-5 second interval affordable.
+    let mut versions: HashMap<String, String> = HashMap::new();
     let mut signed_out_strikes: u32 = 0;
     loop {
         // Re-read settings every tick (not just once at start-up): a change made in the
-        // GUI (notifications toggled off, the blacklist edited) should take effect on
-        // this daemon's very next poll, not just the next time it is restarted.
-        let settings = Config::load().notifications;
+        // GUI (notifications toggled off, the blacklist edited, the interval) should take
+        // effect on this daemon's very next poll, not just the next time it is restarted.
+        let config = Config::load();
+        let settings = config.notifications.clone();
         if settings.enabled {
-            match client
-                .list_thread_page(&ThreadQuery::unread_inbox(settings.scope), &email)
-                .await
-            {
-                Ok(page) => {
-                    signed_out_strikes = 0;
-                    handle_page(page.threads, &mut known, &settings).await
-                }
+            match check_mail(&client, &email, &settings, &mut known, &mut versions).await {
+                Ok(()) => signed_out_strikes = 0,
                 Err(error) if error.is_signed_out() => {
                     signed_out_strikes += 1;
                     tracing::warn!(
@@ -129,13 +124,53 @@ async fn main() {
             // Notifications switched off: forget the baseline so that turning them back
             // on does not announce everything that arrived in the meantime.
             known = None;
+            versions.clear();
         }
         // No self-check for a GUI that came back: `ipc::stop_daemon_if_running` (the
         // GUI calls it once at start-up, before doing anything else) kills this
-        // process outright by pid, which is simpler and immediate rather than this
-        // loop noticing on its next tick.
-        tokio::time::sleep(POLL_INTERVAL).await;
+        // process outright by pid.
+        tokio::time::sleep(config.sync.background_poll_interval()).await;
     }
+}
+
+/// One new-mail check: list the unread inbox ids (cheap), fetch details only for
+/// conversations that are new or whose `historyId` changed, then announce arrivals.
+/// `versions` is updated only after the detail fetch succeeded, so a failed fetch is
+/// retried on the next tick instead of being skipped.
+async fn check_mail(
+    client: &GmailClient,
+    email: &str,
+    settings: &NotifySettings,
+    known: &mut Option<Seen>,
+    versions: &mut HashMap<String, String>,
+) -> Result<(), AppError> {
+    let page = client
+        .list_thread_id_page(&ThreadQuery::unread_inbox(settings.scope))
+        .await?;
+    let baseline = known.is_none();
+    let changed: Vec<String> = page
+        .ids
+        .iter()
+        .filter(|id| {
+            baseline
+                || match (page.versions.get(*id), versions.get(*id)) {
+                    (Some(now), Some(before)) => now != before,
+                    // New to us, or Gmail gave no version: look at it.
+                    _ => true,
+                }
+        })
+        .cloned()
+        .collect();
+
+    if !changed.is_empty() {
+        let (threads, _seen) = client.fetch_summaries(changed, email).await?;
+        handle_page(threads, known, settings).await;
+    } else if baseline {
+        // Nothing unread at start-up: still establish the baseline.
+        *known = Some(Seen::new());
+    }
+    *versions = page.versions;
+    Ok(())
 }
 
 struct CleanupPid;

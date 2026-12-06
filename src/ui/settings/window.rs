@@ -53,6 +53,7 @@ pub enum SettingsOutput {
     /// Look up sender photos on Gravatar.
     SenderPhotos(bool),
     PollInterval(u32),
+    BackgroundPollInterval(u32),
     Notifications(NotifySettings),
     Background(bool),
     CreateLabel(String),
@@ -350,6 +351,30 @@ impl SimpleComponent for SettingsWindow {
                 let sender = sender.clone();
                 move |seconds| {
                     let _ = sender.output(SettingsOutput::PollInterval(seconds));
+                }
+            },
+        ));
+        let current_bg_poll = config.sync.background_poll_interval().as_secs() as u32;
+        let mut bg_values = POLL_INTERVAL_CHOICES.to_vec();
+        if !bg_values.contains(&current_bg_poll) {
+            bg_values.push(current_bg_poll);
+            bg_values.sort_unstable();
+        }
+        let bg_labels: Vec<String> = bg_values.iter().map(|s| poll_label(*s)).collect();
+        let bg_choices: Vec<(&str, u32)> = bg_labels
+            .iter()
+            .zip(bg_values.iter())
+            .map(|(label, s)| (label.as_str(), *s))
+            .collect();
+        checking.add(&combo_row(
+            "Check for new mail every (window closed)",
+            Some("How often the background notifier checks while the window is closed. Applies on its next check."),
+            &bg_choices,
+            current_bg_poll,
+            {
+                let sender = sender.clone();
+                move |seconds| {
+                    let _ = sender.output(SettingsOutput::BackgroundPollInterval(seconds));
                 }
             },
         ));

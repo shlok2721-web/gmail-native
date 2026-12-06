@@ -130,7 +130,12 @@ pub const UNDO_DELAYS: [u32; 5] = [0, 5, 10, 20, 30];
 pub const CACHE_SIZE_CHOICES: [u32; 6] = [10, 20, 30, 50, 100, 200];
 
 /// Choices offered in Settings for [`SyncSettings::poll_interval_seconds`].
-pub const POLL_INTERVAL_CHOICES: [u32; 8] = [15, 30, 60, 120, 300, 600, 1800, 3600];
+pub const POLL_INTERVAL_CHOICES: [u32; 11] = [2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
+
+/// Shortest poll interval (seconds) accepted for the app and for the background notifier.
+pub const MIN_POLL_SECONDS: u32 = 2;
+/// Default poll interval (seconds) of the background notifier (window closed).
+pub const DEFAULT_BACKGROUND_POLL_SECONDS: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -138,6 +143,10 @@ pub struct SyncSettings {
     /// How often (seconds) the app asks Gmail whether anything changed. Read once at
     /// start-up, so a change in Settings applies after a restart.
     pub poll_interval_seconds: u32,
+    /// How often (seconds) the background notifier (`gmail-native-notifier`, running while
+    /// the window is closed) checks for new mail. Minimum 2 s, default 5 s. The notifier
+    /// re-reads it on every check, so a change applies without a restart.
+    pub background_poll_interval_seconds: u32,
     /// How many of the newest conversations per mailbox/category are kept fetched and
     /// cached locally. Keeping this small is what makes the app feel fast: the first
     /// screen never has to wait on more than this many `threads.get` calls, and the
@@ -157,6 +166,7 @@ impl Default for SyncSettings {
             // Gmail history checks are cheap (2 quota units); a 15-second default
             // noticeably reduces inbox arrival latency without approaching API limits.
             poll_interval_seconds: 15,
+            background_poll_interval_seconds: DEFAULT_BACKGROUND_POLL_SECONDS,
             max_db_mb: 0,
         }
     }
@@ -180,9 +190,19 @@ impl SyncSettings {
         self.max_cached_messages.clamp(5, 500)
     }
 
-    /// Kept between 15 s and 1 h so a typo cannot hammer the API or stop checking for mail.
+    /// Kept between 2 s and 1 h so a typo cannot hammer the API or stop checking for mail.
     pub fn poll_interval(&self) -> std::time::Duration {
-        std::time::Duration::from_secs(u64::from(self.poll_interval_seconds.clamp(15, 3600)))
+        std::time::Duration::from_secs(u64::from(
+            self.poll_interval_seconds.clamp(MIN_POLL_SECONDS, 3600),
+        ))
+    }
+
+    /// The background notifier's interval, kept between 2 s and 1 h.
+    pub fn background_poll_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(
+            self.background_poll_interval_seconds
+                .clamp(MIN_POLL_SECONDS, 3600),
+        ))
     }
 }
 
@@ -481,6 +501,20 @@ mod tests {
         assert_eq!(
             SyncSettings::default().poll_interval(),
             std::time::Duration::from_secs(15)
+        );
+        assert_eq!(
+            SyncSettings::default().background_poll_interval(),
+            std::time::Duration::from_secs(5)
+        );
+        let fast = SyncSettings {
+            poll_interval_seconds: 0,
+            background_poll_interval_seconds: 1,
+            ..SyncSettings::default()
+        };
+        assert_eq!(fast.poll_interval(), std::time::Duration::from_secs(2));
+        assert_eq!(
+            fast.background_poll_interval(),
+            std::time::Duration::from_secs(2)
         );
     }
 }

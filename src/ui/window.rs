@@ -3003,7 +3003,14 @@ impl SimpleComponent for Window {
                 }
                 SettingsOutput::PollInterval(seconds) => {
                     // Read when the poller starts, so this applies after a restart.
-                    self.config.sync.poll_interval_seconds = seconds.clamp(15, 3600);
+                    self.config.sync.poll_interval_seconds =
+                        seconds.clamp(crate::config::MIN_POLL_SECONDS, 3600);
+                    self.persist();
+                }
+                SettingsOutput::BackgroundPollInterval(seconds) => {
+                    // Re-read by the background notifier on every check.
+                    self.config.sync.background_poll_interval_seconds =
+                        seconds.clamp(crate::config::MIN_POLL_SECONDS, 3600);
                     self.persist();
                 }
                 SettingsOutput::CacheSize(count) => {
