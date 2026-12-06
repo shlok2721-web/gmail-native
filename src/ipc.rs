@@ -80,7 +80,16 @@ pub fn take_pending_open() -> Option<String> {
 /// still "alive", just not necessarily *our* daemon — harmless here, since the worst
 /// case is skipping a redundant spawn or kill).
 fn pid_is_alive(pid: u32) -> bool {
-    std::path::Path::new(&format!("/proc/{pid}")).exists()
+    if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
+        return false;
+    }
+    // A stale pidfile whose pid was reused by an unrelated process must not count as
+    // "daemon running" (that would block spawning a new one, so no background mail ever
+    // again). `comm` is truncated to 15 chars: "gmail-native-notifier" -> "gmail-native-no".
+    match fs::read_to_string(format!("/proc/{pid}/comm")) {
+        Ok(comm) => comm.trim().starts_with("gmail-native-n"),
+        Err(_) => true,
+    }
 }
 
 fn daemon_pid_path() -> PathBuf {
@@ -109,10 +118,13 @@ pub fn spawn_daemon() {
             return; // already running
         }
     }
+    use std::os::unix::process::CommandExt;
     match Command::new(DAEMON_BIN)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        // Own process group, so it is not taken down with the GUI's group/terminal.
+        .process_group(0)
         .spawn()
     {
         Ok(_child) => tracing::info!("started the background notifier"),

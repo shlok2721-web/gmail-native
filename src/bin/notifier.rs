@@ -25,8 +25,11 @@
 //! Single instance: guarded by the GUI (it kills a stale daemon on start-up) and by a
 //! pidfile this process writes/removes itself (`crate::ipc`), not by anything exotic.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::process::Stdio;
+use std::time::Duration;
+
+use jiff::Timestamp;
 
 use gmail_native::config::Config;
 use gmail_native::gmail::client::{build_http_client, GmailClient};
@@ -42,6 +45,22 @@ use tokio::process::Command;
 /// click and this process moves on (it does not block the next poll either way, since
 /// each notification is awaited on its own task).
 const NOTIFY_WAIT: &str = "15000";
+
+/// How often the background notifier asks Gmail for new mail. Fixed at 15 seconds for
+/// this process (deliberately *not* read from the GUI's `sync.poll_interval_seconds`,
+/// which the user may have set to minutes), so background delivery is always prompt.
+const POLL_INTERVAL: Duration = Duration::from_secs(15);
+
+/// Consecutive "signed out" answers tolerated before the notifier gives up. A single
+/// transient auth hiccup (token endpoint blip, keyring briefly unavailable) used to
+/// kill the daemon permanently, after which no mail was ever announced again.
+const MAX_SIGNED_OUT_STRIKES: u32 = 20;
+
+/// Per-conversation state remembered between polls: (message count, newest message time).
+/// A conversation is announced again whenever either of these grows, so a *new message in
+/// an existing conversation* (same sender + subject threads together in Gmail) is
+/// noticed, not only brand-new conversation ids.
+type Seen = HashMap<String, (u32, Timestamp)>;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
@@ -73,8 +92,8 @@ async fn main() {
         return;
     };
 
-    let mut known: Option<HashSet<String>> = None;
-    let poll_interval = config.sync.poll_interval();
+    let mut known: Option<Seen> = None;
+    let mut signed_out_strikes: u32 = 0;
     loop {
         // Re-read settings every tick (not just once at start-up): a change made in the
         // GUI (notifications toggled off, the blacklist edited) should take effect on
@@ -85,21 +104,37 @@ async fn main() {
                 .list_thread_page(&ThreadQuery::unread_inbox(settings.scope), &email)
                 .await
             {
-                Ok(page) => handle_page(page.threads, &mut known, &settings).await,
+                Ok(page) => {
+                    signed_out_strikes = 0;
+                    handle_page(page.threads, &mut known, &settings).await
+                }
                 Err(error) if error.is_signed_out() => {
-                    tracing::warn!("signed out; stopping the background notifier");
-                    return;
+                    signed_out_strikes += 1;
+                    tracing::warn!(
+                        strikes = signed_out_strikes,
+                        "new-mail check rejected as signed out"
+                    );
+                    if signed_out_strikes >= MAX_SIGNED_OUT_STRIKES {
+                        tracing::warn!("signed out; stopping the background notifier");
+                        return;
+                    }
                 }
                 Err(error) => {
-                    tracing::debug!(error = %error.user_message(), "new-mail check failed")
+                    // Warn (not debug) so a failing check is visible in the logs
+                    // instead of silently looking like "no new mail".
+                    tracing::warn!(error = %error.user_message(), "new-mail check failed")
                 }
             }
+        } else {
+            // Notifications switched off: forget the baseline so that turning them back
+            // on does not announce everything that arrived in the meantime.
+            known = None;
         }
         // No self-check for a GUI that came back: `ipc::stop_daemon_if_running` (the
         // GUI calls it once at start-up, before doing anything else) kills this
         // process outright by pid, which is simpler and immediate rather than this
         // loop noticing on its next tick.
-        tokio::time::sleep(poll_interval).await;
+        tokio::time::sleep(POLL_INTERVAL).await;
     }
 }
 
@@ -143,21 +178,46 @@ async fn build_client(config: &Config, email: &str) -> Option<GmailClient> {
 
 async fn handle_page(
     threads: Vec<ThreadSummary>,
-    known: &mut Option<HashSet<String>>,
+    known: &mut Option<Seen>,
     settings: &NotifySettings,
 ) {
+    let is_candidate = |t: &ThreadSummary| t.unread && t.has_label("INBOX");
+    let current: Seen = threads
+        .iter()
+        .filter(|t| is_candidate(t))
+        .map(|t| (t.id.as_str().to_owned(), (t.message_count, t.last_message_at)))
+        .collect();
+
     match known {
         // First look after this daemon (or the GUI) last ran: remember what is already
         // unread without announcing it, exactly like the GUI's own first check.
-        None => {
-            let mut set = HashSet::new();
-            notify::remember(&mut set, &threads);
-            *known = Some(set);
-        }
-        Some(set) => {
-            let arrivals = notify::new_arrivals(set, &threads, &settings.blacklist);
+        None => *known = Some(current),
+        Some(previous) => {
+            // New = a conversation not seen before, OR one that gained a message / has a
+            // newer message than last time. Tracking only the thread id (the old
+            // behaviour) meant a second message in the same conversation — or a new
+            // message in a conversation that had been read in between — was never
+            // announced, which is why only the first test message ever showed up.
+            let arrivals: Vec<&ThreadSummary> = threads
+                .iter()
+                .filter(|t| is_candidate(t))
+                .filter(|t| match previous.get(t.id.as_str()) {
+                    None => true,
+                    Some(&(count, at)) => t.message_count > count || t.last_message_at > at,
+                })
+                .filter(|t| !notify::is_blacklisted(&t.sender_emails, &settings.blacklist))
+                .collect();
             let notices = notify::notices(&arrivals, settings.content, 3);
-            notify::remember(set, &threads);
+
+            // Merge rather than replace: the page only holds the newest few unread
+            // conversations, and an older one sliding into view must not look "new".
+            // Entries only ever move forward, so a later message still compares as newer.
+            if previous.len() > 2000 {
+                *previous = current;
+            } else {
+                previous.extend(current);
+            }
+
             for notice in notices {
                 send_notification(notice).await;
             }
@@ -168,46 +228,65 @@ async fn handle_page(
 /// Shows one notification via `notify-send` and, if it supports actions (as 0.8.x
 /// does), waits for a click in its own task so the poll loop is never blocked by it.
 async fn send_notification(notice: notify::Notice) {
-    let thread = notice.thread.map(|id| id.as_str().to_owned());
-    let mut command = Command::new("notify-send");
-    command
-        .arg("--app-name=Gmail Native")
-        .arg("--expire-time")
-        .arg(NOTIFY_WAIT)
-        .arg(format!("--replace-id={}", id_for_replace(&notice.key)));
-    if thread.is_some() {
-        // `-A id,label` plus `-w` (wait): notify-send prints the chosen action's id to
-        // stdout and exits once the notification is closed or clicked. Without this,
-        // clicking a notification would do nothing (no GApplication is registered to
-        // receive it, by design).
-        command.arg("--wait").arg("--action=default=Open");
-    }
-    command.arg(&notice.title);
-    if !notice.body.is_empty() {
-        command.arg(&notice.body);
-    }
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-
-    let child = match command.spawn() {
+    let thread = notice.thread.as_ref().map(|id| id.as_str().to_owned());
+    let with_actions = thread.is_some();
+    let child = match spawn_notify_send(&notice, with_actions) {
         Ok(child) => child,
         Err(error) => {
             tracing::warn!(%error, "notify-send is not available; no notification shown");
             return;
         }
     };
-    let Some(thread) = thread else {
-        return; // nothing to open; do not bother waiting on the child
-    };
     tokio::spawn(async move {
         let Ok(output) = child.wait_with_output().await else {
             return;
         };
+        if !output.status.success() {
+            // Older `notify-send` builds reject `--wait`/`--action` and exit with an
+            // error without showing anything. Retry once as a plain notification so
+            // the mail is still announced (a click just cannot open it then).
+            tracing::warn!("notify-send failed; retrying without click actions");
+            if let Ok(mut plain) = spawn_notify_send(&notice, false) {
+                let _ = plain.wait().await;
+            }
+            return;
+        }
         let clicked = String::from_utf8_lossy(&output.stdout);
-        if clicked.trim() == "default" {
-            ipc::write_pending_open(&thread);
-            ipc::relaunch_main();
+        if let Some(thread) = thread {
+            if clicked.trim() == "default" {
+                ipc::write_pending_open(&thread);
+                ipc::relaunch_main();
+            }
         }
     });
+}
+
+fn spawn_notify_send(
+    notice: &notify::Notice,
+    with_actions: bool,
+) -> std::io::Result<tokio::process::Child> {
+    let mut command = Command::new("notify-send");
+    command
+        .arg("--app-name=Gmail Native")
+        .arg("--expire-time")
+        .arg(NOTIFY_WAIT)
+        .arg(format!("--replace-id={}", id_for_replace(&notice.key)));
+    if with_actions {
+        // `--action=id=label` plus `--wait`: notify-send prints the chosen action's id to
+        // stdout and exits once the notification is closed or clicked.
+        command.arg("--wait").arg("--action=default=Open");
+    }
+    // `--` so a subject starting with "-" is never parsed as an option.
+    command.arg("--").arg(&notice.title);
+    if !notice.body.is_empty() {
+        command.arg(&notice.body);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(false);
+    command.spawn()
 }
 
 /// A stable small integer id for `notify-send --replace-id`, so re-notifying the same
