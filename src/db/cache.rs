@@ -818,10 +818,6 @@ pub const HISTORY_ID_KEY: &str = "history_id";
 /// Only searches what is actually cached — i.e. within the capped "most recent N"
 /// window per view — never a substitute for Gmail's own `q=` search, which the toolbar
 /// search bar still uses for anything not already local.
-#[expect(
-    dead_code,
-    reason = "reserved for the offline-search UI; the current search remains Gmail-backed"
-)]
 pub fn search_cached(conn: &Connection, query: &str, limit: u32) -> Result<Vec<ThreadId>> {
     let mut stmt = conn.prepare(
         "SELECT DISTINCT m.thread_id, max(t.last_message_at) AS newest
@@ -845,10 +841,6 @@ pub fn search_cached(conn: &Connection, query: &str, limit: u32) -> Result<Vec<T
 /// A query a person typed may not be valid FTS5 syntax (bare punctuation, an unmatched
 /// quote); treat it as "no local matches" rather than surfacing a syntax error, since
 /// Gmail's own search is always the fallback.
-#[expect(
-    dead_code,
-    reason = "reserved for the offline-search UI; the current search remains Gmail-backed"
-)]
 pub fn safe_search_cached(conn: &Connection, raw_query: &str, limit: u32) -> Vec<ThreadId> {
     let escaped = format!("\"{}\"", raw_query.replace('"', "\"\""));
     search_cached(conn, &escaped, limit).unwrap_or_else(|error| {
