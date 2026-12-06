@@ -8,6 +8,7 @@ use crate::db::{self, key as db_key, CacheDb};
 use crate::errors::{AppError, Result};
 use crate::gmail::auth::{grants_required_scope, OAuthClient, PendingAuthorization};
 use crate::gmail::client::{build_http_client, GmailClient};
+use crate::gmail::credential_store;
 use crate::gmail::token_store;
 use crate::models::account::Account;
 use crate::models::thread::ThreadPage;
@@ -82,9 +83,15 @@ pub async fn sign_in(oauth: OAuthClient, open_url: impl FnOnce(&str) + Send) -> 
         AppError::Auth("Google did not return a refresh token. Please try again.".to_owned())
     })?;
 
+    let signed_in_with = oauth.clone();
     let client = GmailClient::new(http, oauth, refresh_token.clone(), Some(tokens));
     let profile = client.get_profile().await?;
     token_store::save(&profile.email_address, &refresh_token).await?;
+    // The refresh token only works with the client that issued it, so bind that client to
+    // this account: other accounts may use other clients (e.g. a personal project).
+    if let Err(error) = credential_store::save_for(&profile.email_address, &signed_in_with).await {
+        tracing::warn!(%error, "could not remember this account's OAuth client");
+    }
     let db = open_cache_db(&profile.email_address).await?;
     let history_id = sync::stored_history_id(&db)
         .await
@@ -102,10 +109,16 @@ pub async fn sign_in(oauth: OAuthClient, open_url: impl FnOnce(&str) + Send) -> 
 }
 
 /// Silent start-up path: reuse the refresh token stored in the keyring.
+/// `oauth` is only the fallback: the client this account signed in with, when one was
+/// stored for it, is used instead.
 pub async fn restore(oauth: OAuthClient, email: &str) -> Result<Session> {
     let refresh_token = token_store::load(email)
         .await?
         .ok_or(AppError::NotSignedIn)?;
+    let oauth = match credential_store::load_for(email).await {
+        Ok(Some(own)) => own,
+        _ => oauth,
+    };
     let client = GmailClient::new(build_http_client()?, oauth, refresh_token, None);
 
     match client.get_profile().await {
@@ -127,6 +140,7 @@ pub async fn restore(oauth: OAuthClient, email: &str) -> Result<Session> {
         Err(error @ (AppError::AuthExpired | AppError::InsufficientScope)) => {
             // Revoked, expired or under-scoped: drop both the credential and its cache key.
             let _ = token_store::delete(email).await;
+            let _ = credential_store::delete_for(email).await;
             wipe_cache_for_account(email).await;
             Err(error)
         }
@@ -157,6 +171,9 @@ pub async fn sign_out(session: Session) {
     let email = session.account.email_address.clone();
     if let Err(error) = token_store::delete(&email).await {
         tracing::warn!(%error, "could not delete the stored refresh token");
+    }
+    if let Err(error) = credential_store::delete_for(&email).await {
+        tracing::warn!(%error, "could not delete the account's stored OAuth client");
     }
     wipe_cache(session).await;
 }

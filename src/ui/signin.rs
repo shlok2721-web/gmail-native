@@ -72,7 +72,8 @@ pub struct SignInWidgets {
 const SETUP_HELP: &str = "Gmail Native uses your own Google Cloud project, so no one else sees \
 your mail traffic. In the Google Cloud Console enable the Gmail API, then create an OAuth \
 client of type “Desktop app” and paste its client ID and secret below. They are stored in \
-your system keyring (GNOME Keyring), never in a file.";
+your system keyring (GNOME Keyring), never in a file. Each account remembers the client it \
+signed in with, so different accounts can use different clients.";
 
 impl SimpleComponent for SignIn {
     type Init = SignInState;
@@ -107,11 +108,11 @@ impl SimpleComponent for SignIn {
             });
         }
 
-        let change_client = gtk::Button::with_label("Use a different OAuth client…");
+        let change_client = gtk::Button::with_label("Use a different OAuth client for the next account…");
         change_client.add_css_class("flat");
         change_client.set_halign(gtk::Align::Center);
         change_client.set_tooltip_text(Some(
-            "Replace the Google OAuth client stored in the keyring",
+            "Sign in with another Google OAuth client; accounts already signed in keep theirs",
         ));
         {
             let sender = sender.clone();

@@ -1783,9 +1783,11 @@ impl SimpleComponent for Window {
         {
             let input = sender.input_sender().clone();
             let (env, file) = (Config::env_oauth_client(), config.file_oauth_client());
+            // The signed-in account's own client wins over the shared default.
+            let account = config.account.clone();
             relm4::spawn(async move {
                 input.emit(WindowInput::OAuthResolved(
-                    credential_store::resolve(env, file).await,
+                    credential_store::resolve_for(account.as_deref(), env, file).await,
                 ));
             });
         }
@@ -2169,7 +2171,19 @@ impl SimpleComponent for Window {
             }
             WindowInput::OAuthSaveRequested(client) => {
                 let input = Self::input(&sender);
+                // Replacing the shared default must not break accounts that were relying
+                // on it: their refresh tokens only work with the client that issued them.
+                // So first pin each such account to the current default, then replace it.
+                let accounts = self.config.accounts.clone();
+                let (env, file) = (Config::env_oauth_client(), self.config.file_oauth_client());
                 relm4::spawn(async move {
+                    if let Some(previous) = credential_store::resolve(env, file).await.client {
+                        for account in &accounts {
+                            if matches!(credential_store::load_for(account).await, Ok(None)) {
+                                let _ = credential_store::save_for(account, &previous).await;
+                            }
+                        }
+                    }
                     match credential_store::save(&client).await {
                         Ok(()) => input.emit(WindowInput::OAuthSaved(client)),
                         Err(error) => {

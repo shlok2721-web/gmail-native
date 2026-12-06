@@ -184,8 +184,14 @@ impl Drop for CleanupPid {
 /// `crate::session::restore` does, but without opening the local SQLCipher cache (see
 /// the module doc).
 async fn build_client(config: &Config, email: &str) -> Option<GmailClient> {
-    let resolved =
-        credential_store::resolve(Config::env_oauth_client(), config.file_oauth_client()).await;
+    // The client this account signed in with (each account may use its own), else the
+    // shared default.
+    let resolved = credential_store::resolve_for(
+        Some(email),
+        Config::env_oauth_client(),
+        config.file_oauth_client(),
+    )
+    .await;
     let Some(oauth) = resolved.client else {
         tracing::info!("no OAuth client configured; nothing to do");
         return None;

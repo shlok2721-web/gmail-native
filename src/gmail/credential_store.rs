@@ -7,6 +7,14 @@
 //! Lookup order (see [`choose`]): environment variables, then the keyring, then a legacy
 //! `[oauth]` section of `config.toml`. A legacy section is moved into the keyring on first
 //! start and then removed from the file by the caller.
+//!
+//! **One client per account.** A refresh token only works with the OAuth client that issued
+//! it, and different accounts may need different clients (say, a personal Google Cloud
+//! project for one and a work project for another). So the client an account signed in
+//! with is remembered *for that account* (`oauth-client:<email>` in the keyring, see
+//! [`save_for`]) and [`resolve_for`] prefers it. The shared entry above stays as the
+//! default offered for the next sign-in and as the fallback for accounts that have no
+//! entry of their own (every account from before this existed).
 
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +25,8 @@ use crate::errors::Result;
 /// Keyring "user" of the entry. Refresh tokens use an e-mail address here, which always
 /// contains `@`, so the two kinds of entry can never collide.
 const ENTRY_USER: &str = "oauth-client";
+/// Prefix of the per-account entries: `oauth-client:<lower-case email>`.
+const ACCOUNT_PREFIX: &str = "oauth-client:";
 const CLIENT_ID_SUFFIX: &str = ".apps.googleusercontent.com";
 
 #[derive(Serialize, Deserialize)]
@@ -29,6 +39,8 @@ struct Stored {
 /// Where the client in use came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientSource {
+    /// The client this particular account signed in with.
+    Account,
     Environment,
     Keyring,
     ConfigFile,
@@ -144,6 +156,72 @@ pub async fn delete() -> Result<()> {
     .await
 }
 
+/// Keyring "user" of one account's own client entry.
+fn account_user(email: &str) -> String {
+    format!("{ACCOUNT_PREFIX}{}", email.trim().to_ascii_lowercase())
+}
+
+/// Remembers `client` as the OAuth client of `email` (replacing any earlier one).
+pub async fn save_for(email: &str, client: &OAuthClient) -> Result<()> {
+    let json = encode(client).ok_or(crate::errors::AppError::Decode)?;
+    let user = account_user(email);
+    blocking(move || {
+        crate::secret_store::entry(SERVICE, &user)
+            .and_then(|entry| entry.set_password(&json))
+            .map_err(from_keyring)
+    })
+    .await
+}
+
+/// The client `email` signed in with, if one was stored for it.
+pub async fn load_for(email: &str) -> Result<Option<OAuthClient>> {
+    let user = account_user(email);
+    blocking(move || {
+        let entry = crate::secret_store::entry(SERVICE, &user).map_err(from_keyring)?;
+        match entry.get_password() {
+            Ok(text) => Ok(decode(&text)),
+            Err(crate::secret_store::Error::NoEntry) => Ok(None),
+            Err(error) => Err(from_keyring(error)),
+        }
+    })
+    .await
+}
+
+/// Forgets the client stored for `email` (on sign-out).
+pub async fn delete_for(email: &str) -> Result<()> {
+    let user = account_user(email);
+    blocking(move || {
+        let entry = crate::secret_store::entry(SERVICE, &user).map_err(from_keyring)?;
+        match entry.delete_credential() {
+            Ok(()) | Err(crate::secret_store::Error::NoEntry) => Ok(()),
+            Err(error) => Err(from_keyring(error)),
+        }
+    })
+    .await
+}
+
+/// Like [`resolve`], but an account's own stored client wins when `email` has one.
+/// Without an account (first run) or without an entry of its own it is exactly
+/// [`resolve`], so accounts from before per-account clients keep working unchanged.
+pub async fn resolve_for(
+    email: Option<&str>,
+    env: Option<OAuthClient>,
+    file: Option<OAuthClient>,
+) -> Resolved {
+    if let Some(email) = email {
+        if let Ok(Some(client)) = load_for(email).await {
+            return Resolved {
+                client: Some(client),
+                source: Some(ClientSource::Account),
+                migrated: false,
+                keyring_problem: None,
+                scrub_config_file: false,
+            };
+        }
+    }
+    resolve(env, file).await
+}
+
 /// Start-up lookup. `env` and `file` are read by the caller (they need no keyring).
 /// A broken keyring never blocks sign-in when the environment or a legacy file already
 /// supplies a client; it is reported through [`Resolved::keyring_problem`] instead.
@@ -224,6 +302,18 @@ mod tests {
         assert!(validate("a b.apps.googleusercontent.com", "s").is_err());
         assert!(validate("a.apps.googleusercontent.com", "").is_err());
         assert!(validate("a.apps.googleusercontent.com", "two words").is_err());
+    }
+
+    #[test]
+    fn account_entries_are_per_account_and_never_collide_with_other_entries() {
+        assert_eq!(
+            account_user("  Me@Example.com "),
+            account_user("me@example.com")
+        );
+        assert_ne!(account_user("a@example.com"), account_user("b@example.com"));
+        // Not the shared client entry, and not a bare e-mail (the refresh-token entry).
+        assert_ne!(account_user("a@example.com"), ENTRY_USER);
+        assert!(account_user("a@example.com").starts_with(ACCOUNT_PREFIX));
     }
 
     #[test]
