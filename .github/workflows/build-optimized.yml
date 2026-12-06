@@ -95,12 +95,20 @@ jobs:
           set -euo pipefail
 
           APP_NAME="gmail-native"
+          # The GTK-free background helper (src/bin/notifier.rs); `cargo build --release`
+          # above already built it too, since it is just another [[bin]] in the same
+          # package. install.sh looks for it next to the main binary in the tarball
+          # (gracefully skipping it if an older archive doesn't have it), so it must be
+          # a real build failure, not a silent omission, if it is missing here.
+          NOTIFIER_NAME="gmail-native-notifier"
           DIST_DIR="dist/${APP_NAME}"
 
           test -x "${CARGO_TARGET_DIR}/release/${APP_NAME}"
+          test -x "${CARGO_TARGET_DIR}/release/${NOTIFIER_NAME}"
           mkdir -p "${DIST_DIR}/data"
 
           install -m 0755 "${CARGO_TARGET_DIR}/release/${APP_NAME}" "${DIST_DIR}/${APP_NAME}"
+          install -m 0755 "${CARGO_TARGET_DIR}/release/${NOTIFIER_NAME}" "${DIST_DIR}/${NOTIFIER_NAME}"
           cp -a data/desktop "${DIST_DIR}/data/"
           cp -a data/icons "${DIST_DIR}/data/"
           cp -a data/styles "${DIST_DIR}/data/"
