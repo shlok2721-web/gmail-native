@@ -33,7 +33,7 @@ path = "src/bin/notifier.rs"
 [dependencies]
 # UI: GTK4 + libadwaita through Relm4. `gnome_45` enables GTK 4.12 / libadwaita 1.4.
 # Relm4 also provides the tokio runtime used by `relm4::spawn`.
-relm4 = { version = "0.9", features = ["libadwaita", "gnome_45"] }
+relm4 = { version = "0.11", features = ["libadwaita", "gnome_45"] }
 
 # Async + HTTP (Gmail REST API only, TLS via rustls, HTTPS enforced in code)
 # "macros" (for `#[tokio::main]`) and "process" (to run `notify-send`/relaunch the GUI)
