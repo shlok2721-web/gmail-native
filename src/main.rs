@@ -1,19 +1,9 @@
 //! Gmail Native — a Gmail-only, native GTK4 / libadwaita desktop client.
-
-mod app;
-mod config;
-mod db;
-mod errors;
-mod gmail;
-mod mail;
-mod models;
-mod secret_store;
-mod services;
-mod session;
-mod store;
-mod sync;
-mod ui;
+//!
+//! This binary is a thin entry point; everything lives in the library (`src/lib.rs`) so
+//! it can be shared with `gmail-native-notifier` (`src/bin/notifier.rs`), the GTK-free
+//! background helper. See `crate::ipc` for how the two hand off to each other.
 
 fn main() {
-    app::run();
+    gmail_native::app::run();
 }

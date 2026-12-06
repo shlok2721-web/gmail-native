@@ -768,6 +768,7 @@ mod tests {
         ThreadSummary {
             id: ThreadId::new(id.to_owned()),
             participants: Vec::new(),
+            sender_emails: Vec::new(),
             subject: id.to_owned(),
             snippet: String::new(),
             last_message_at: Timestamp::now(),

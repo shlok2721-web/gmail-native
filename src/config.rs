@@ -263,8 +263,11 @@ pub struct Config {
     pub inbox: InboxSettings,
     pub notifications: NotifySettings,
     pub sync: SyncSettings,
-    /// Keep running (hidden) after the window is closed, so notifications and snoozed
-    /// conversations keep working. Quit from the account menu or with Ctrl+Q.
+    /// On window close, hand off to `gmail-native-notifier` — a separate, GTK-free
+    /// process (see `crate::ipc`) — instead of quitting, so notifications keep working
+    /// with far less memory than staying resident hidden would cost. Snoozed
+    /// conversations only resurface while the window itself is open. Quit from the
+    /// account menu or with Ctrl+Q to skip the background helper entirely.
     pub background: bool,
 }
 

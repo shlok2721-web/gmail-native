@@ -3,7 +3,7 @@
 //! Every change is applied immediately (no Save button) by emitting a [`SettingsOutput`];
 //! the main window owns the configuration and writes it to disk.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use relm4::adw::prelude::*;
@@ -361,13 +361,13 @@ impl SimpleComponent for SettingsWindow {
         notices.set_title("Notifications");
         notices.set_icon_name(Some(Icon::Notifications.name()));
 
-        let current = Rc::new(Cell::new(config.notifications));
+        let current = Rc::new(RefCell::new(config.notifications.clone()));
         let publish = {
             let (sender, current) = (sender.clone(), current.clone());
             Rc::new(move |change: &dyn Fn(&mut NotifySettings)| {
-                let mut settings = current.get();
+                let mut settings = current.borrow().clone();
                 change(&mut settings);
-                current.set(settings);
+                *current.borrow_mut() = settings.clone();
                 let _ = sender.output(SettingsOutput::Notifications(settings));
             })
         };
@@ -407,15 +407,39 @@ impl SimpleComponent for SettingsWindow {
                 move |v| (*publish)(&|s| s.content = v),
             ));
         }
+        {
+            let blacklist_row = adw::EntryRow::new();
+            blacklist_row.set_title("Never notify for these senders");
+            blacklist_row.set_text(&config.notifications.blacklist.join(", "));
+            blacklist_row.set_show_apply_button(true);
+            let publish = publish.clone();
+            blacklist_row.connect_apply(move |row| {
+                let entries = crate::models::notify::parse_blacklist(&row.text());
+                row.set_text(&entries.join(", "));
+                (*publish)(&|s| s.blacklist = entries.clone());
+            });
+            new_mail.add(&blacklist_row);
+            let hint = adw::ActionRow::new();
+            hint.add_css_class("property");
+            hint.set_subtitle(
+                "Comma-separated. An address (person@example.com) blocks just them; \
+                 @example.com blocks the whole domain. Press Enter to apply.",
+            );
+            new_mail.add(&hint);
+        }
         notices.add(&new_mail);
 
         let background = adw::PreferencesGroup::new();
         background.set_title("Background");
         background.add(&switch_row(
-            "Keep running when the window is closed",
+            "Run a lightweight background helper when the window is closed",
             Some(
-                "Needed for notifications and for snoozed conversations to return on time. \
-                 Quit from the account menu or with Ctrl+Q.",
+                "Instead of staying open hidden, closing the window hands off to a tiny, \
+                 separate helper process (no GTK — very low memory) that keeps checking \
+                 for mail and shows notifications through notify-send; click one to reopen \
+                 the app at that message. Snoozed conversations only come back while the \
+                 app itself is open. Quit from the account menu or with Ctrl+Q to skip the \
+                 helper entirely.",
             ),
             config.background,
             {

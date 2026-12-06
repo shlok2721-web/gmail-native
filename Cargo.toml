@@ -5,13 +5,40 @@ edition = "2021"
 rust-version = "1.98"  # mail-parser 1.x requires 1.98
 description = "A native GTK4 / libadwaita client for Gmail"
 
+# The crate is split into a library (everything in `src/`) plus two binaries: the GTK4 /
+# libadwaita client (`gmail-native`) and a background helper (`gmail-native-notifier`,
+# src/bin/notifier.rs) that never calls into `ui`/`app` — no `gtk::init`, no window, no
+# widget tree, no CSS/theme, no event loop, so none of GTK's own memory use (widgets,
+# fonts/glyph caches, image/CSS caches) exists in that process. Both binaries still link
+# against the one `gmail_native` rlib, which (because `relm4`/gtk4/libadwaita are
+# ordinary crate-level dependencies, used by the `ui`/`app` modules the notifier never
+# calls) may still end up with those shared libraries in its dynamic section depending on
+# your toolchain's linking behaviour — check with `ldd target/release/gmail-native-notifier`
+# after building. If you want that guaranteed absent too (not just unused), the robust
+# fix is a Cargo workspace split (a `gmail-native-core` library crate with no GTK
+# dependency, consumed by both a `gmail-native` GTK binary crate and this notifier as a
+# separate crate) — a bigger refactor than this patch attempts.
+[lib]
+name = "gmail_native"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gmail-native"
+path = "src/main.rs"
+
+[[bin]]
+name = "gmail-native-notifier"
+path = "src/bin/notifier.rs"
+
 [dependencies]
 # UI: GTK4 + libadwaita through Relm4. `gnome_45` enables GTK 4.12 / libadwaita 1.4.
 # Relm4 also provides the tokio runtime used by `relm4::spawn`.
 relm4 = { version = "0.9", features = ["libadwaita", "gnome_45"] }
 
 # Async + HTTP (Gmail REST API only, TLS via rustls, HTTPS enforced in code)
-tokio = { version = "1", features = ["rt", "net", "io-util", "time", "sync"] }
+# "macros" (for `#[tokio::main]`) and "process" (to run `notify-send`/relaunch the GUI)
+# are used only by `gmail-native-notifier`; the GTK binary ignores them.
+tokio = { version = "1", features = ["rt", "net", "io-util", "time", "sync", "macros", "process"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 serde_json = "1"
 url = "2"

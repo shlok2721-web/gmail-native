@@ -60,12 +60,17 @@ impl NotifyScope {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotifySettings {
     pub enabled: bool,
     pub content: NotifyContent,
     pub scope: NotifyScope,
+    /// Senders to never notify about: each entry is either a full address
+    /// ("newsletter@example.com") or, prefixed with `@`, a whole domain ("@example.com").
+    /// Matching is case-insensitive. Applied by both the GUI's own notification check and
+    /// the background notifier (`gmail-native-notifier`), so it behaves the same either way.
+    pub blacklist: Vec<String>,
 }
 
 impl Default for NotifySettings {
@@ -74,8 +79,46 @@ impl Default for NotifySettings {
             enabled: true,
             content: NotifyContent::default(),
             scope: NotifyScope::default(),
+            blacklist: Vec::new(),
         }
     }
+}
+
+/// Normalizes one blacklist entry as typed in Settings: trims whitespace and lower-cases
+/// it, so `is_blacklisted` can compare case-insensitively without redoing this per check.
+pub fn normalize_blacklist_entry(entry: &str) -> String {
+    entry.trim().to_ascii_lowercase()
+}
+
+/// Parses the Settings blacklist text box (comma- or newline-separated) into entries,
+/// dropping blanks and duplicates.
+pub fn parse_blacklist(text: &str) -> Vec<String> {
+    let mut entries: Vec<String> = Vec::new();
+    for raw in text.split([',', '\n']) {
+        let entry = normalize_blacklist_entry(raw);
+        if !entry.is_empty() && !entries.contains(&entry) {
+            entries.push(entry);
+        }
+    }
+    entries
+}
+
+/// Whether any of a conversation's sender addresses matches the blacklist (exact address,
+/// or a `@domain` entry matching any address at that domain).
+pub fn is_blacklisted(sender_emails: &[String], blacklist: &[String]) -> bool {
+    if blacklist.is_empty() || sender_emails.is_empty() {
+        return false;
+    }
+    sender_emails.iter().any(|email| {
+        let email = email.to_ascii_lowercase();
+        blacklist.iter().any(|raw_entry| {
+            let entry = normalize_blacklist_entry(raw_entry);
+            match entry.strip_prefix('@') {
+                Some(domain) => !domain.is_empty() && email.ends_with(&format!("@{domain}")),
+                None => !entry.is_empty() && email == entry,
+            }
+        })
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,14 +131,21 @@ pub struct Notice {
     pub thread: Option<ThreadId>,
 }
 
-/// Unread inbox conversations that were not seen before.
+/// Unread inbox conversations that were not seen before and whose sender is not
+/// blacklisted (see [`is_blacklisted`]).
 pub fn new_arrivals<'a>(
     known: &HashSet<String>,
     threads: &'a [ThreadSummary],
+    blacklist: &[String],
 ) -> Vec<&'a ThreadSummary> {
     threads
         .iter()
-        .filter(|t| t.unread && t.has_label("INBOX") && !known.contains(t.id.as_str()))
+        .filter(|t| {
+            t.unread
+                && t.has_label("INBOX")
+                && !known.contains(t.id.as_str())
+                && !is_blacklisted(&t.sender_emails, blacklist)
+        })
         .collect()
 }
 
@@ -194,6 +244,7 @@ mod tests {
         ThreadSummary {
             id: ThreadId::new(id),
             participants: vec![from.to_owned()],
+            sender_emails: vec![format!("{}@example.com", from.to_ascii_lowercase())],
             subject: subject.to_owned(),
             snippet: String::new(),
             last_message_at: Timestamp::now(),
@@ -220,13 +271,25 @@ mod tests {
         ];
         let mut known = HashSet::new();
         known.insert("b".to_owned());
-        let ids: Vec<_> = new_arrivals(&known, &threads)
+        let ids: Vec<_> = new_arrivals(&known, &threads, &[])
             .iter()
             .map(|t| t.id.as_str())
             .collect();
         assert_eq!(ids, ["a"]);
         remember(&mut known, &threads);
-        assert!(new_arrivals(&known, &threads).is_empty());
+        assert!(new_arrivals(&known, &threads, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_blacklisted_sender_is_never_a_new_arrival() {
+        let threads = [thread("a", "Ann", "Hi", true, true)];
+        let known = HashSet::new();
+        assert!(!new_arrivals(&known, &threads, &[]).is_empty());
+        assert!(new_arrivals(&known, &threads, &["ann@example.com".to_owned()]).is_empty());
+        // A whole-domain entry blocks it too, case-insensitively.
+        assert!(new_arrivals(&known, &threads, &["@EXAMPLE.com".to_owned()]).is_empty());
+        // An unrelated entry does not.
+        assert!(!new_arrivals(&known, &threads, &["someoneelse@example.com".to_owned()]).is_empty());
     }
 
     #[test]

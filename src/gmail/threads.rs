@@ -398,6 +398,9 @@ pub fn summarize(thread: &ThreadResource, me: &str) -> Option<ThreadSummary> {
     Some(ThreadSummary {
         id: ThreadId::new(thread.id.as_str()),
         participants,
+        // `seen` already holds each unique sender's lowercased address, built above
+        // purely to de-duplicate `participants` — reused here for blacklist matching.
+        sender_emails: seen,
         subject: subject_of(thread),
         snippet: clean_snippet(last),
         last_message_at,

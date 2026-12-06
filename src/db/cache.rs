@@ -547,6 +547,9 @@ fn row_to_summary(row: &rusqlite::Row) -> rusqlite::Result<ThreadSummary> {
         subject: row.get(1)?,
         snippet: row.get(2)?,
         participants: serde_json::from_str(&participants).unwrap_or_default(),
+        // Not persisted (see the field's doc comment in `models::thread`): blacklist
+        // checks never run against a row read back through this path.
+        sender_emails: Vec::new(),
         last_message_at: from_secs(row.get(4)?),
         message_count: row.get(5)?,
         unread: row.get::<_, i64>(6)? != 0,

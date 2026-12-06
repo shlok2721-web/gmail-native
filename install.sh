@@ -25,6 +25,12 @@ if [ "${#missing[@]}" -gt 0 ]; then
   echo "    Arch:          sudo pacman -S gtk4 libadwaita dbus gnome-keyring"
   echo "    Continuing anyway — install these before first launch."
 fi
+command -v notify-send >/dev/null 2>&1 || {
+  echo "    Missing: notify-send (needed only for the background helper's notifications)"
+  echo "    Debian/Ubuntu: sudo apt install libnotify-bin"
+  echo "    Fedora:        sudo dnf install libnotify"
+  echo "    Arch:          sudo pacman -S libnotify"
+}
 
 echo "==> Downloading latest gmail-native release..."
 mkdir -p "$DATA_DIR" "$BIN_DIR" "$ICON_DIR" "$DESKTOP_DIR"
@@ -36,6 +42,12 @@ curl -fsSL "https://github.com/${REPO}/releases/latest/download/${BIN_NAME}-linu
 tar -xzf "$TMP/${BIN_NAME}.tar.gz" -C "$TMP"
 
 install -m 0755 "$TMP/${BIN_NAME}/${BIN_NAME}" "$BIN_DIR/${BIN_NAME}"
+# The GTK-free background helper (src/bin/notifier.rs). Older release tarballs built
+# before this feature won't have it; the app still runs fine, just without the
+# low-memory background mode (closing the window will simply quit instead).
+if [ -f "$TMP/${BIN_NAME}/${BIN_NAME}-notifier" ]; then
+  install -m 0755 "$TMP/${BIN_NAME}/${BIN_NAME}-notifier" "$BIN_DIR/${BIN_NAME}-notifier"
+fi
 
 echo "==> Installing application icon..."
 cat > "$ICON_DIR/${APP_ID}.svg" <<'ICON_EOF'

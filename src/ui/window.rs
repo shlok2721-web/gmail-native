@@ -168,9 +168,12 @@ pub struct Window {
     notify_known: Option<HashSet<String>>,
     /// Shared with the key handler, which only acts while a mailbox is on screen.
     shortcuts_active: Rc<Cell<bool>>,
-    /// Shared with the close handler: hide instead of quit.
+    /// Shared with the close handler: on close, hand off to `gmail-native-notifier`
+    /// (see `crate::ipc`) and fully quit, instead of just staying resident and hidden.
     background: Rc<Cell<bool>>,
-    hold: Option<gio::ApplicationHoldGuard>,
+    /// Set from `crate::ipc::take_pending_open` at start-up when the window is not
+    /// ready yet (`self.session` is still `None`); replayed once sign-in finishes.
+    pending_notification_thread: Option<String>,
 }
 
 #[derive(Debug)]
@@ -1979,30 +1982,55 @@ impl SimpleComponent for Window {
             root.add_controller(keys);
         }
 
-        // Notifications: clicking one opens its conversation; `app.quit` is Ctrl+Q.
+        // A daemon left over from a previous session (crash, SIGKILL, power loss) must
+        // not keep polling and notifying alongside this GUI. Best-effort, before
+        // anything else starts.
+        crate::ipc::stop_daemon_if_running();
+        // If this start was triggered by a notification click while nothing was
+        // running, the thread to open is waiting on disk; consumed once (see
+        // `crate::ipc::take_pending_open`) and replayed once sign-in finishes (there is
+        // no session yet to open it with right now).
+        let pending_notification_thread =
+            crate::ipc::take_pending_open().filter(|thread| !thread.is_empty());
+
+        // Notifications: clicking one (while the GUI is running) opens its conversation
+        // directly; `app.quit` is Ctrl+Q.
         notifications::install_actions({
             let input = Self::input(&sender);
             move |thread| input.emit(WindowInput::NotificationClicked(thread))
         });
+        // GApplication forwards a redundant launch (dock icon, `gmail-native` run again
+        // while already open) to this "activate" signal instead of starting a second
+        // process. A notification clicked while backgrounded relaunches `gmail-native`
+        // exactly that way (`crate::ipc::relaunch_main`), so check for a pending thread
+        // here too, not just at start-up above.
         relm4::main_application().connect_activate({
             let input = Self::input(&sender);
-            move |_| input.emit(WindowInput::Present)
+            move |_| match crate::ipc::take_pending_open().filter(|t| !t.is_empty()) {
+                Some(thread) => input.emit(WindowInput::NotificationClicked(thread)),
+                None => input.emit(WindowInput::Present),
+            }
         });
 
-        // Background mode: closing the window hides it instead of quitting.
+        // Background mode: closing the window hands off to `gmail-native-notifier` — a
+        // separate, GTK-free process (see `crate::ipc`) — and this process then quits
+        // outright, rather than staying resident (hidden) just to keep polling. That
+        // trades away in-process features that need a live GTK main loop while
+        // backgrounded (snoozed conversations surfacing exactly on time), in exchange
+        // for GTK/libadwaita/Pango/Cairo never sitting in memory while the window is
+        // closed.
         let background = Rc::new(Cell::new(config.background));
         {
             let background = background.clone();
             root.connect_close_request(move |window| {
                 if background.get() {
                     window.set_visible(false);
-                    glib::Propagation::Stop
-                } else {
-                    glib::Propagation::Proceed
+                    crate::ipc::spawn_daemon();
+                    relm4::main_application().quit();
                 }
+                glib::Propagation::Proceed
             });
         }
-        let hold = config.background.then(|| relm4::main_application().hold());
 
         let model = Window {
             root: root.clone(),
@@ -2046,7 +2074,7 @@ impl SimpleComponent for Window {
             notify_known: None,
             shortcuts_active,
             background,
-            hold,
+            pending_notification_thread,
         };
 
         let shown_pane = model.config.reading_pane;
@@ -2264,6 +2292,11 @@ impl SimpleComponent for Window {
                 self.reload(&sender);
                 self.load_accounts(&sender);
                 self.refresh_avatar(&sender);
+                // A notification click (or `crate::ipc::take_pending_open` at start-up)
+                // arrived before there was a session to open it with; do it now.
+                if let Some(thread) = self.pending_notification_thread.take() {
+                    self.open_conversation(ThreadId::new(thread), &sender);
+                }
             }
             WindowInput::SessionFailed { message, silent } => {
                 let state = if silent {
@@ -3014,7 +3047,6 @@ impl SimpleComponent for Window {
                 SettingsOutput::Background(on) => {
                     self.config.background = on;
                     self.background.set(on);
-                    self.hold = on.then(|| relm4::main_application().hold());
                     self.persist();
                 }
                 SettingsOutput::CreateLabel(name) => self.create_label(name, Vec::new(), &sender),
@@ -3145,7 +3177,7 @@ impl SimpleComponent for Window {
 
             // ---- notifications ----
             WindowInput::NotifyChecked(threads) => {
-                let settings = self.config.notifications;
+                let settings = self.config.notifications.clone();
                 match self.notify_known.as_mut() {
                     // First look: remember what is already unread, announce nothing.
                     None => {
@@ -3155,7 +3187,7 @@ impl SimpleComponent for Window {
                     }
                     Some(known) => {
                         let notices = notify::notices(
-                            &notify::new_arrivals(known, &threads),
+                            &notify::new_arrivals(known, &threads, &settings.blacklist),
                             settings.content,
                             3,
                         );
@@ -3173,7 +3205,14 @@ impl SimpleComponent for Window {
                 self.root.set_visible(true);
                 self.root.present();
                 if !thread.is_empty() {
-                    self.open_conversation(ThreadId::new(thread), &sender);
+                    if self.session.is_some() {
+                        self.open_conversation(ThreadId::new(thread), &sender);
+                    } else {
+                        // Sign-in/session restore is still running (this is a fresh
+                        // launch): replayed once `WindowInput::SessionReady` sets
+                        // `self.session` (see below).
+                        self.pending_notification_thread = Some(thread);
+                    }
                 }
             }
         }
