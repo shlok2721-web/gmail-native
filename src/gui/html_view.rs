@@ -76,11 +76,10 @@ fn blocks(ui: &mut Ui, list: &[Block], view: &mut View<'_>) {
                 ui.add_space(4.0);
             }
             Block::Button { label, href } => {
-                let button = egui::Button::new(
-                    egui::RichText::new(label.as_str()).color(Color32::WHITE),
-                )
-                .fill(theme::ACCENT)
-                .corner_radius(16.0);
+                let button =
+                    egui::Button::new(egui::RichText::new(label.as_str()).color(Color32::WHITE))
+                        .fill(theme::ACCENT)
+                        .corner_radius(16.0);
                 if ui.add(button).on_hover_text(href.as_str()).clicked() {
                     view.clicked = Some(href.clone());
                 }
