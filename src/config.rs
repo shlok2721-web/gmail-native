@@ -352,8 +352,7 @@ impl Config {
     }
 
     pub fn path() -> PathBuf {
-        crate::platform::config_dir()
-            .join("config.toml")
+        crate::platform::config_dir().join("config.toml")
     }
 
     /// User icon overrides: `~/.config/gmail-native/icons`. On every start the app drops a
@@ -361,23 +360,20 @@ impl Config {
     /// saving an `<IconName>.svg` (or `.png`) next to it replaces that icon. See
     /// `ui::icons::install_icon_directory`.
     pub fn icons_dir() -> PathBuf {
-        crate::platform::config_dir()
-            .join("icons")
+        crate::platform::config_dir().join("icons")
     }
 
     /// Legacy single-account contacts file; only read as a fallback when an account has no
     /// file of its own yet (see [`Self::contacts_path_for`]).
     pub fn contacts_path() -> PathBuf {
-        crate::platform::data_dir()
-            .join("contacts.json")
+        crate::platform::data_dir().join("contacts.json")
     }
 
     /// Legacy single-account snooze file; only read as a fallback (see
     /// [`Self::snooze_path_for`]). Snoozes are kept across sign-out on purpose: the
     /// conversations stay archived, and signing back in must still bring them home.
     pub fn snooze_path() -> PathBuf {
-        crate::platform::data_dir()
-            .join("snoozed.json")
+        crate::platform::data_dir().join("snoozed.json")
     }
 
     /// An e-mail address made safe to use inside a file name. `@` cannot appear in a
@@ -407,28 +403,23 @@ impl Config {
     /// Recipient-completion data of one account. One file per account, so switching
     /// accounts neither mixes nor overwrites them.
     pub fn contacts_path_for(account_email: &str) -> PathBuf {
-        crate::platform::data_dir()
-            .join("accounts")
-            .join(format!(
-                "{}.contacts.json",
-                Self::safe_file_stem(account_email)
-            ))
+        crate::platform::data_dir().join("accounts").join(format!(
+            "{}.contacts.json",
+            Self::safe_file_stem(account_email)
+        ))
     }
 
     /// Pending snooze wake-ups of one account (kept across sign-out, see [`Self::snooze_path`]).
     pub fn snooze_path_for(account_email: &str) -> PathBuf {
-        crate::platform::data_dir()
-            .join("accounts")
-            .join(format!(
-                "{}.snoozed.json",
-                Self::safe_file_stem(account_email)
-            ))
+        crate::platform::data_dir().join("accounts").join(format!(
+            "{}.snoozed.json",
+            Self::safe_file_stem(account_email)
+        ))
     }
 
     /// The small shared database of profile-photo thumbnails (see `db::profiles`).
     pub fn profiles_db_path() -> PathBuf {
-        crate::platform::data_dir()
-            .join("profiles.sqlite3")
+        crate::platform::data_dir().join("profiles.sqlite3")
     }
 
     /// Loads the configuration; a missing or broken file yields defaults.
