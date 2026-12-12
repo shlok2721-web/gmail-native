@@ -1,8 +1,8 @@
 name: Build and Test
 
-# Builds, lints and tests on Linux, Windows and macOS, and publishes release archives (with
-# SHA-256 sums) when a `v*` tag is pushed. Nothing here writes to the repository except the
-# final release job, and that job only runs for tags.
+# Formats and lints (committing rustfmt/Clippy fixes), tests and builds on Linux, Windows and macOS, and
+# publishes release archives (with SHA-256 sums) when a `v*` tag is pushed. Only the `format`
+# job (branches) and the `release` job (tags) have write access.
 
 on:
   push:
@@ -25,10 +25,15 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  lint:
-    name: Format and lint (Linux)
+  # Applies rustfmt and Clippy's machine-applicable fixes, commits any change back to the
+  # branch, then runs strict Clippy as a gate. This is the only job with write access besides
+  # the tag release; it is skipped for pull requests, Dependabot and tags.
+  format:
+    name: Format and lint (auto-commit)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -41,23 +46,42 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Verify formatting
+      - name: Apply Rust formatting
+        run: cargo fmt --all
+
+      - name: Apply automatic Clippy fixes
         shell: bash
         run: |
           mkdir -p logs
-          cargo fmt --all -- --check 2>&1 | tee logs/fmt.log
+          cargo clippy --fix --allow-dirty --allow-staged --all-targets 2>&1 | tee logs/clippy-fix.log
 
-      - name: Clippy (warnings are errors)
+      # Clippy can change source files, so format again afterwards.
+      - name: Reformat after Clippy fixes
+        run: cargo fmt --all
+
+      # Commit before the strict gate so the fixes land even if some warnings need a human.
+      # `!cancelled()` still commits formatting if the Clippy step could not compile.
+      # The [skip ci] marker stops the resulting commit from starting another build.
+      - name: Commit automatic fixes
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' && github.ref_type == 'branch' }}
+        uses: stefanzweifel/git-auto-commit-action@b863ae1933cb653a53c021fe36dbb774e1fb9403 # v5.2.0
+        with:
+          commit_message: "ci: apply rustfmt and clippy fixes [skip ci]"
+          file_pattern: "**/*.rs"
+
+      - name: Verify Rust formatting
         shell: bash
-        run: |
-          set -o pipefail
-          cargo clippy --locked --all-targets -- -D warnings 2>&1 | tee logs/clippy.log
+        run: cargo fmt --all -- --check 2>&1 | tee logs/fmt.log
+
+      - name: Strict Clippy (warnings are errors)
+        shell: bash
+        run: cargo clippy --locked --all-targets -- -D warnings 2>&1 | tee logs/clippy.log
 
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: logs-lint
+          name: logs-format
           path: logs/
           if-no-files-found: ignore
           retention-days: 14
@@ -271,7 +295,7 @@ jobs:
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, test, build]
+    needs: [test, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

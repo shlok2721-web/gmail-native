@@ -239,10 +239,10 @@ packaging/        Arch Linux PKGBUILD
 
 ## Tests and CI
 
-Every push runs, on GitHub Actions: `cargo fmt --check`, `cargo clippy -D warnings`, the test
-suite on Linux, Windows and macOS, release builds for five targets, CodeQL, OSV-Scanner and
+Every push runs, on GitHub Actions: `cargo fmt` and `cargo clippy --fix` (fixes are committed back
+to the branch) followed by strict `clippy -D warnings`, the test suite on Linux, Windows and macOS, release builds for five targets, CodeQL, OSV-Scanner and
 OpenSSF Scorecard. Pushing a `v*` tag publishes the archives and `SHA256SUMS` as a release.
-Logs of each job are uploaded as artifacts. Nothing in CI commits back to the repository.
+Logs of each job are uploaded as artifacts.
 
 ## Current limitations
 

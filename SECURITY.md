@@ -56,11 +56,11 @@ and how to report a problem.
 | `codeql.yml` | Static analysis of the Rust source (CodeQL) |
 | `osv-scanner-pr.yml` / `osv-scanner-scheduled.yml` | Dependency vulnerability scanning (OSV) on pull requests and on a schedule |
 | `scorecard.yml` | OpenSSF Scorecard (pinned actions, least-privilege tokens, dependency updates) |
-| `build-optimized.yml` | `cargo fmt --check`, `cargo clippy -D warnings`, tests on Linux/Windows/macOS, release builds with SHA-256 sums |
+| `build-optimized.yml` | `cargo fmt` and `clippy --fix` (auto-committed) then `clippy -D warnings`, tests on Linux/Windows/macOS, release builds with SHA-256 sums |
 
 `.github/dependabot.yml` keeps Cargo and GitHub Actions dependencies current. Actions are pinned
-by commit SHA, workflow tokens default to `contents: read`, and only the tag-triggered release
-job can write. CI never commits to the repository.
+by commit SHA and workflow tokens default to `contents: read`. Only the `format` job (commits
+`rustfmt`/Clippy fixes to branches) and the tag-triggered `release` job can write.
 
 ## Reporting a vulnerability
 
