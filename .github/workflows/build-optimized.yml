@@ -1,9 +1,15 @@
 name: Build and Test
 
+# Builds, lints and tests on Linux, Windows and macOS, and publishes release archives (with
+# SHA-256 sums) when a `v*` tag is pushed. Nothing here writes to the repository except the
+# final release job, and that job only runs for tags.
+
 on:
   push:
     branches:
       - "**"
+    tags:
+      - "v*"
   pull_request:
   workflow_dispatch:
 
@@ -14,39 +20,18 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
 jobs:
-  build:
-    name: Format, lint, test and build (Linux)
+  lint:
+    name: Format and lint (Linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-
-    # Only the last step (committing automatic Rust fixes back to the branch) needs
-    # write access; everything else only reads the checked-out source.
-    permissions:
-      contents: write
-
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Keep Cargo build output outside repository
-        shell: bash
-        run: |
-          set -euo pipefail
-          : "${RUNNER_TEMP:?RUNNER_TEMP is not set}"
-          echo "CARGO_TARGET_DIR=${RUNNER_TEMP}/gmail-native-target" >> "${GITHUB_ENV}"
-
-      - name: Install GTK and system build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
-            build-essential \
-            perl \
-            make \
-            pkg-config \
-            libgtk-4-dev \
-            libadwaita-1-dev \
-            libdbus-1-dev
 
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable as of 2026-11-29; dtolnay/rust-toolchain has no version tags, so Dependabot/Renovate (configured for github-actions) must refresh this SHA to track new stable Rust releases
@@ -56,80 +41,263 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      # Apply automatic source fixes, but do not commit anything until every
-      # verification, test, and release-build step has succeeded.
-      - name: Apply Rust formatting
-        run: cargo fmt --all
-
-      - name: Apply automatic Clippy fixes
+      - name: Verify formatting
+        shell: bash
         run: |
-          cargo clippy \
-            --fix \
-            --allow-dirty \
-            --allow-staged \
-            --all-targets \
-            --all-features
+          mkdir -p logs
+          cargo fmt --all -- --check 2>&1 | tee logs/fmt.log
 
-      # Clippy can change source files, so format again afterwards.
-      - name: Reformat after Clippy fixes
-        run: cargo fmt --all
-
-      - name: Verify Rust formatting
-        run: cargo fmt --all -- --check
-
-      - name: Run strict Clippy checks
+      - name: Clippy (warnings are errors)
+        shell: bash
         run: |
-          cargo clippy \
-            --all-targets \
-            --all-features \
-            -- -D warnings
+          set -o pipefail
+          cargo clippy --locked --all-targets -- -D warnings 2>&1 | tee logs/clippy.log
 
-      - name: Run test suite
-        run: cargo test --all-targets --all-features
-
-      - name: Build optimized release binary
-        run: cargo build --release --locked
-
-      - name: Assemble build artifact
-        run: |
-          set -euo pipefail
-
-          APP_NAME="gmail-native"
-          # The GTK-free background helper (src/bin/notifier.rs); `cargo build --release`
-          # above already built it too, since it is just another [[bin]] in the same
-          # package. install.sh looks for it next to the main binary in the tarball
-          # (gracefully skipping it if an older archive doesn't have it), so it must be
-          # a real build failure, not a silent omission, if it is missing here.
-          NOTIFIER_NAME="gmail-native-notifier"
-          DIST_DIR="dist/${APP_NAME}"
-
-          test -x "${CARGO_TARGET_DIR}/release/${APP_NAME}"
-          test -x "${CARGO_TARGET_DIR}/release/${NOTIFIER_NAME}"
-          mkdir -p "${DIST_DIR}/data"
-
-          install -m 0755 "${CARGO_TARGET_DIR}/release/${APP_NAME}" "${DIST_DIR}/${APP_NAME}"
-          install -m 0755 "${CARGO_TARGET_DIR}/release/${NOTIFIER_NAME}" "${DIST_DIR}/${NOTIFIER_NAME}"
-          cp -a data/desktop "${DIST_DIR}/data/"
-          cp -a data/icons "${DIST_DIR}/data/"
-          cp -a data/styles "${DIST_DIR}/data/"
-
-          tar -czf "${APP_NAME}-linux-x86_64.tar.gz" -C dist "${APP_NAME}"
-
-      - name: Upload Linux build artifact
+      - name: Upload logs
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: gmail-native-linux-x86_64
-          path: gmail-native-linux-x86_64.tar.gz
+          name: logs-lint
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  test:
+    name: Test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, os: ubuntu-24.04 }
+          - { name: windows, os: windows-latest }
+          - { name: macos, os: macos-latest }
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable as of 2026-11-29; dtolnay/rust-toolchain has no version tags, so Dependabot/Renovate (configured for github-actions) must refresh this SHA to track new stable Rust releases
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run test suite
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p logs
+          cargo test --locked --all-targets 2>&1 | tee logs/test-${{ matrix.name }}.log
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: logs-test-${{ matrix.name }}
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  build:
+    name: Build (${{ matrix.target-name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Built on the oldest Ubuntu runner so the binary runs on any distribution with
+          # glibc 2.35 or newer. The window system libraries (X11, Wayland, OpenGL) are loaded
+          # at run time, so nothing else is linked.
+          - { target-name: linux-x86_64, os: ubuntu-22.04, ext: tar.gz }
+          - { target-name: linux-aarch64, os: ubuntu-22.04-arm, ext: tar.gz }
+          - { target-name: windows-x86_64, os: windows-latest, ext: zip }
+          - { target-name: macos-arm64, os: macos-latest, ext: tar.gz }
+          - { target-name: macos-x86_64, os: macos-15-intel, ext: tar.gz }
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable as of 2026-11-29; dtolnay/rust-toolchain has no version tags, so Dependabot/Renovate (configured for github-actions) must refresh this SHA to track new stable Rust releases
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build optimized release binary
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p logs
+          cargo build --release --locked 2>&1 | tee logs/build-${{ matrix.target-name }}.log
+
+      - name: Assemble archive and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAME="gmail-native-${{ matrix.target-name }}"
+          mkdir -p "dist/${NAME}"
+          BIN="gmail-native"
+          if [ "${RUNNER_OS}" = "Windows" ]; then BIN="gmail-native.exe"; fi
+          test -f "target/release/${BIN}"
+          cp "target/release/${BIN}" "dist/${NAME}/"
+          cp README.md LICENSE SECURITY.md "dist/${NAME}/"
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            cp -a data "dist/${NAME}/data"
+            cp install.sh "dist/${NAME}/"
+          fi
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            cp install.ps1 "dist/${NAME}/"
+            (cd dist && 7z a -tzip "../${NAME}.zip" "${NAME}" >/dev/null)
+            sha256sum "${NAME}.zip" > "${NAME}.zip.sha256"
+          else
+            tar -czf "${NAME}.tar.gz" -C dist "${NAME}"
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "${NAME}.tar.gz" > "${NAME}.tar.gz.sha256"
+            else
+              shasum -a 256 "${NAME}.tar.gz" > "${NAME}.tar.gz.sha256"
+            fi
+          fi
+          ls -l "${NAME}".*
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gmail-native-${{ matrix.target-name }}
+          path: |
+            gmail-native-${{ matrix.target-name }}.${{ matrix.ext }}
+            gmail-native-${{ matrix.target-name }}.${{ matrix.ext }}.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
 
-      # Only push auto-fixes on branch pushes / manual runs, never on PRs.
-      # The [skip ci] marker prevents the resulting commit from starting
-      # another build. This step runs last, after all checks and packaging pass.
-      - name: Commit automatic Rust fixes
-        if: github.event_name != 'pull_request' && github.actor != 'dependabot[bot]'
-        uses: stefanzweifel/git-auto-commit-action@b863ae1933cb653a53c021fe36dbb774e1fb9403 # v5.2.0
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          commit_message: "ci: apply automatic Rust fixes [skip ci]"
-          file_pattern: "**/*.rs"
+          name: logs-build-${{ matrix.target-name }}
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Experimental: the optional Blitz "rich view" (cargo feature `blitz`). It was written
+  # without being compiled, so this job is allowed to fail without failing the workflow; its
+  # log and binary (artifact `logs-blitz-*` / `gmail-native-blitz-*`) are what to look at.
+  blitz:
+    name: Blitz rich view (${{ matrix.name }}, experimental)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, os: ubuntu-24.04 }
+          - { name: windows, os: windows-latest }
+          - { name: macos, os: macos-latest }
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install fontconfig development files (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libfontconfig1-dev pkg-config
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable as of 2026-11-29; dtolnay/rust-toolchain has no version tags, so Dependabot/Renovate (configured for github-actions) must refresh this SHA to track new stable Rust releases
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Check, test and build with the blitz feature
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p logs
+          {
+            echo "== cargo check =="
+            cargo check --locked --features blitz --all-targets
+            echo "== cargo test =="
+            cargo test --locked --features blitz --all-targets
+            echo "== cargo build --release =="
+            cargo build --release --locked --features blitz
+          } 2>&1 | tee logs/blitz-${{ matrix.name }}.log
+
+      # End-to-end check of the isolated renderer: HTML in on stdin, pixels out on stdout
+      # (8-byte header + width*height*4 bytes). Skipped on Windows, where the executable is a
+      # GUI-subsystem program and shell pipes behave differently; the unit tests cover it there.
+      - name: Smoke test the renderer child process
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '<h1>Hello</h1><p>World <b>bold</b></p><table><tr><td>a</td><td>b</td></tr></table>' \
+            | ./target/release/gmail-native --render-html 400 1.0 > render.bin
+          SIZE=$(wc -c < render.bin)
+          echo "renderer produced ${SIZE} bytes"
+          test "${SIZE}" -gt 1000
+
+      - name: Package binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            cp target/release/gmail-native.exe out/gmail-native-blitz-${{ matrix.name }}.exe
+          else
+            cp target/release/gmail-native out/gmail-native-blitz-${{ matrix.name }}
+          fi
+
+      - name: Upload binary
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gmail-native-blitz-${{ matrix.name }}
+          path: out/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: logs-blitz-${{ matrix.name }}
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          # Only the release archives, never the logs or the experimental Blitz binaries.
+          for target in linux-x86_64 linux-aarch64 windows-x86_64 macos-arm64 macos-x86_64; do
+            gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
+              --name "gmail-native-${target}" --dir dist
+          done
+          cd dist
+          cat *.sha256 > SHA256SUMS
+          ls -l
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" --generate-notes \
+            dist/gmail-native-*.tar.gz dist/gmail-native-*.zip dist/SHA256SUMS

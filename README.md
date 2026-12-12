@@ -4,27 +4,27 @@
 
 <h1>Gmail Native</h1>
 
-<p><strong>A real desktop app for Gmail. No web view, no Electron, no tabs.</strong></p>
+<p><strong>A small, private desktop app for Gmail. No web view, no Electron, no tabs.</strong></p>
 
 <p>
-A native GTK4 / libadwaita client that talks to the Gmail REST API directly,<br>
-keeps your tokens in the system keyring, and caches mail in an encrypted local database.
+One native executable for Linux, Windows and macOS. It talks to the Gmail REST API directly,<br>
+keeps your tokens in the system keyring and caches mail in an encrypted local database.
 </p>
 
 <p>
-<img alt="Platform" src="https://img.shields.io/badge/platform-Linux%20x86--64-1f2328?style=flat-square">
-<img alt="Display server" src="https://img.shields.io/badge/display-X11%20%7C%20Wayland-1f2328?style=flat-square">
+<img alt="Platforms" src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-1f2328?style=flat-square">
 <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-1f2328?style=flat-square">
-<img alt="UI" src="https://img.shields.io/badge/UI-GTK4%20%2F%20libadwaita-1f2328?style=flat-square">
+<img alt="UI" src="https://img.shields.io/badge/UI-egui-1f2328?style=flat-square">
 <img alt="unsafe" src="https://img.shields.io/badge/unsafe__code-forbidden-1f2328?style=flat-square">
-<img alt="Version" src="https://img.shields.io/badge/version-0.1.0-1f2328?style=flat-square">
+<img alt="Version" src="https://img.shields.io/badge/version-0.5.0-1f2328?style=flat-square">
 </p>
 
 <p>
 <a href="#features">Features</a> &nbsp;·&nbsp;
 <a href="#install">Install</a> &nbsp;·&nbsp;
-<a href="#keyboard-shortcuts">Shortcuts</a> &nbsp;·&nbsp;
-<a href="#configuration">Configuration</a> &nbsp;·&nbsp;
+<a href="#platform-notes">Platform notes</a> &nbsp;·&nbsp;
+<a href="#rich-html-rendering-with-blitz-optional">Blitz rich view</a> &nbsp;·&nbsp;
+<a href="#credits">Credits</a> &nbsp;·&nbsp;
 <a href="SECURITY.md">Security</a>
 </p>
 
@@ -34,32 +34,33 @@ keeps your tokens in the system keyring, and caches mail in an encrypted local d
 
 ## Overview
 
-Gmail Native is a Gmail-only desktop client written in Rust with GTK4 / libadwaita (via
-Relm4). It is not a wrapped browser tab: sign-in happens once in your real browser (OAuth
-2.0 + PKCE), after which the app speaks the Gmail API directly, renders mail with native
-widgets, and keeps everything it stores locally behind your system keyring.
+Gmail Native is a Gmail-only desktop client written in Rust with [egui](https://github.com/emilk/egui).
+It is not a wrapped browser tab: sign-in happens once in your real browser (OAuth 2.0 + PKCE),
+after which the app speaks the Gmail API directly and draws mail itself. The design goal is
+**small and security-first**: few moving parts, a minimal interface, and nothing secret on disk.
 
 <table>
 <tr>
 <td width="33%" valign="top">
 
-**Native, not wrapped**<br>
-GTK4 + libadwaita widgets throughout. HTML mail is sanitized and laid out by Pango — there is
-no embedded Chromium or web view anywhere in the app.
+**One binary, every desktop**<br>
+The same code runs on Linux (X11 and Wayland), Windows 10/11 and macOS (Apple silicon and
+Intel). No GTK, no Qt, no WebView, no system SQLite or OpenSSL.
 
 </td>
 <td width="33%" valign="top">
 
 **Keyring-first**<br>
-OAuth client, refresh token and the local cache's encryption key live only in the Secret
-Service (GNOME Keyring / KWallet). Nothing secret is written to a plain file.
+OAuth client, refresh token and the cache encryption key live only in the OS keyring (Secret
+Service, Windows Credential Manager, macOS Keychain). If none is available the app refuses to
+start a session instead of falling back to a plain file.
 
 </td>
 <td width="33%" valign="top">
 
 **Encrypted, bounded cache**<br>
-Mail is cached in a SQLCipher-encrypted SQLite database with a size cap you control. Nothing
-is cached in the clear, and old data is evicted by actual reuse probability, not at random.
+Mail is cached in a SQLCipher-encrypted SQLite database with a size cap you control. Signing
+out deletes the key before the database.
 
 </td>
 </tr>
@@ -67,330 +68,229 @@ is cached in the clear, and old data is evicted by actual reuse probability, not
 
 ![Gmail Native showing an HTML newsletter in the reading pane](screenshots/inbox-newsletter.png)
 
-![Gmail Native rendering a second HTML message, with the ribbon-free native chrome visible](screenshots/postcard-newsletter.png)
+![Gmail Native rendering a second HTML message](screenshots/postcard-newsletter.png)
 
 ---
 
 ## Features
 
-### Status
-
-| Milestone | Scope | State |
-|---|---|---|
-| M1 | Native shell — sidebar, header, virtualised list, themes, density | Done |
-| M2 | Google sign-in (PKCE), keyring storage, labels, threads, conversation metadata | Done |
-| M3 | Archive / trash / star / read, with Undo, pagination, change polling | Done |
-| M4 | Compose, reply, forward, send, drafts | Done |
-| M5 | Labels, snooze, keyboard shortcuts, notifications, settings, reading pane | Done |
-| M6 | Encrypted local cache (SQLCipher + FTS5), reliability hardening | Done |
-| M7 | Replaceable icon pack, black/red Gmail-style theme, infinite scroll | Done |
-| M8 | Cache size-budget eviction, formatted-paste compose, privacy hardening | Done |
-
-Every push is built, linted (`clippy -D warnings`), tested, CodeQL-scanned and
-OSV/Scorecard-checked in CI — see the badges in [Actions](../../actions) for the current
-state of `main`.
-
-### Sign-in & accounts
-
-- Google Cloud Console OAuth client (Desktop app type); no client secret is ever required to
-  be kept outside the keyring.
-- Lookup order for the OAuth client: `GMAIL_NATIVE_CLIENT_ID` / `GMAIL_NATIVE_CLIENT_SECRET`
-  environment variables (never stored), then the keyring, then a legacy `[oauth]` section in
-  `config.toml` — which is migrated into the keyring and deleted from the file on first run.
-- "Use a different OAuth client…" on the sign-in page replaces the stored client without
-  reinstalling.
-
-### Mailbox
-
-- Sidebar with system labels, custom labels and unread counts; virtualised conversation list
-  with infinite scroll (loads 3 conversations at a time, well ahead of the viewport).
-- Archive, trash, star, mark read/unread, snooze and label, each with **Undo**.
-- Background change polling with a configurable interval (15 s – 1 h, Settings → General).
-- Search runs against Gmail itself (not just the local cache) and streams results in.
-
-### Compose
-
-- Reply, reply-all, forward, drafts, and a Markdown toggle that sends plain text plus a
-  sanitized HTML alternative.
-- Pasting a formatted web page (or HTML source) is detected automatically: the message
-  becomes `multipart/alternative`, with a **Remove formatting** button if you want it back to
-  plain text.
-
-### HTML mail
-
-- Received HTML is parsed and sanitized (`ammonia` allow-list: no scripts, no forms, no event
-  handlers, no non-`http(s)`/`mailto` URLs) before it is laid out with native GTK/Pango
-  widgets — a bounded email-safe subset, not a browser.
-- Remote images are blocked until you explicitly allow them for that message; inline `cid:`
-  images are supported and re-fetched on demand rather than cached as bytes.
-
-### Local cache & offline
-
-- Each label/category keeps a configurable number of recent conversations locally (10, 20,
-  30, 50, 100 or 200), shown instantly before the network refresh completes.
-- The cache has a size cap; when it's exceeded, eviction predicts how much headroom you'll
-  need from your recent mail-arrival rate and clears the least-likely-to-be-reused rows
-  first, newest conversations last.
-- Signing out deletes the cache encryption key before deleting the database file itself.
-
-### Appearance & icons
-
-- Light and dark mode, with a true-black, Gmail-red accented theme (not the default
-  libadwaita blue).
-- Every built-in icon can be overridden: the app seeds `~/.config/gmail-native/icons/` with
-  inactive placeholders, and renaming one in with real artwork replaces that icon on restart.
+- **Sign-in:** Google Cloud OAuth client (Desktop app type), PKCE, loopback redirect. Lookup
+  order for the client: `GMAIL_NATIVE_CLIENT_ID` / `GMAIL_NATIVE_CLIENT_SECRET` environment
+  variables (never stored), then the keyring.
+- **Mailbox:** system and custom labels with unread counts, virtualised conversation list with
+  infinite scroll, archive / trash / star / read / snooze / label, each with **Undo**, change
+  polling with a configurable interval, and search that runs against Gmail itself.
+- **Compose:** reply, reply-all, forward, drafts, a Markdown toggle (plain text plus a
+  sanitized HTML alternative) and formatted-paste detection with a **Remove formatting** button.
+- **HTML mail:** sanitized with an allow-list, then drawn by the built-in lightweight renderer.
+  Remote images stay blocked until you allow them for that message; inline `cid:` images are
+  fetched on demand. An optional [Blitz rich view](#rich-html-rendering-with-blitz-optional)
+  renders complex newsletters more faithfully.
+- **Offline-friendly cache:** a configurable number of recent conversations per label is shown
+  instantly while the network refresh runs; old data is evicted by predicted reuse.
+- **Background mode:** closing the window can leave a tiny headless notifier running that
+  shows new-mail notifications.
+- **Keyboard-driven:** Gmail-style single-key shortcuts (press `?` in the app).
 
 ### Keyboard shortcuts
 
-Full Gmail-style single-key shortcuts (see the complete, filterable list in-app with `?`).
+Active whenever no text field has focus; `Esc` leaves a conversation and `?` shows this list.
 
----
-
-## Designed to Be Light
-
-| Principle | What it means |
-|---|---|
-| **No full-text index of its own** | Gmail search hits the Gmail API directly; the local cache only speeds up what you've already seen. |
-| **Minimal disk writes** | Settings are saved only when you change something; the encrypted cache evicts by predicted need, not on every sync. |
-| **Nothing secret on disk** | OAuth tokens and the cache encryption key live only in the Secret Service — never in `config.toml`, never in a cache file. |
-| **No embedded browser engine** | HTML mail is sanitized and rendered by GTK/Pango, not a bundled Chromium/WebKit process. |
-
----
-
-## Keyboard Shortcuts
-
-Shortcuts are active whenever no text field has focus; press `Esc` to leave a conversation,
-and `?` any time to see this list inside the app.
-
-| Action | Key |
-|---|---|
-| Next / previous conversation | `j` / `k` |
-| Open conversation | `o` |
-| Back to the list | `u` |
-| Load older conversations now | `]` |
-| Jump to the newest conversations | `[` |
-| Search mail | `/` |
-| Show keyboard shortcuts | `?` |
-| Select conversation | `x` |
-| Star or unstar | `s` |
-| Archive | `e` |
-| Move to Trash | `#` |
-| Report spam | `!` |
-| Mark as read / unread | `Shift I` / `Shift U` |
-| Snooze | `b` |
-| Label as… | `l` |
-| Undo the last action | `z` |
-| Compose | `c` |
-| Reply / Reply all / Forward | `r` / `a` / `f` |
-| Go to Inbox / Starred / Snoozed | `g i` / `g s` / `g b` |
-| Go to Sent / Drafts / All Mail | `g t` / `g d` / `g a` |
+| Action | Key | Action | Key |
+|---|---|---|---|
+| Next / previous conversation | `j` / `k` | Archive | `e` |
+| Open conversation | `o` | Move to Trash | `#` |
+| Back to the list | `u` | Report spam | `!` |
+| Search mail | `/` | Mark read / unread | `Shift I` / `Shift U` |
+| Select conversation | `x` | Snooze | `b` |
+| Star or unstar | `s` | Label as… | `l` |
+| Compose | `c` | Undo | `z` |
+| Reply / Reply all / Forward | `r` / `a` / `f` | Go to Inbox / Starred / Snoozed | `g i` / `g s` / `g b` |
+| Older / newest conversations | `]` / `[` | Go to Sent / Drafts / All Mail | `g t` / `g d` / `g a` |
 
 ---
 
 ## Install
 
-### What you need
+### Download a release
 
-| | |
+Grab the archive for your system from [Releases](../../releases). Each archive has a matching
+`.sha256` file and the release also carries a combined `SHA256SUMS`.
+
+| System | Archive |
 |---|---|
-| **Executable size** | ≈ 12 MB (release profile: `opt-level = "s"`, `lto = "fat"`, `codegen-units = 1`, `strip = true`) |
-| **Architecture** | Linux, x86-64 only |
-| **Display server** | X11 or Wayland, with a working OpenGL driver |
+| Linux x86-64 (glibc 2.35+) | `gmail-native-linux-x86_64.tar.gz` |
+| Linux arm64 (glibc 2.35+) | `gmail-native-linux-aarch64.tar.gz` |
+| Windows 10/11 x86-64 | `gmail-native-windows-x86_64.zip` |
+| macOS Apple silicon | `gmail-native-macos-arm64.tar.gz` |
+| macOS Intel | `gmail-native-macos-x86_64.tar.gz` |
 
-### Runtime dependencies
+Verify before running, for example `sha256sum -c gmail-native-linux-x86_64.tar.gz.sha256`
+(Linux), `shasum -a 256 -c …` (macOS) or `Get-FileHash` (Windows).
 
-| Package | Why it's needed |
-|---|---|
-| **GTK4** (`≥ 4.12`) | The UI toolkit |
-| **libadwaita** (`≥ 1.4`) | GNOME-style adaptive widgets, headerbars, theming |
-| **D-Bus** (`dbus`) | Talks to the Secret Service for keyring access |
-| **A Secret Service provider** (`gnome-keyring`, KWallet, or equivalent) | Stores your OAuth tokens and cache encryption key — the app will not start a session without one reachable |
+### One-line installers
 
-Nothing else is required at runtime: SQLCipher, OpenSSL and the TLS stack are all compiled
-**into** the executable (`bundled-sqlcipher-vendored-openssl`, `rustls`), so no system
-`sqlite`, `sqlcipher` or `openssl` package is used or trusted.
-
-### Building from source additionally needs
-
-`cargo` (Rust ≥ 1.98), `pkg-config`, `perl`, `make`, a C compiler, and the `-dev` headers for
-the four packages above (`libgtk-4-dev`, `libadwaita-1-dev`, `libdbus-1-dev`). CI builds this
-combination on `ubuntu-24.04` on every push — see `.github/workflows/build-optimized.yml`.
-
-### One-line install
-
-Downloads the latest release build, installs the executable to `~/.local/bin`, installs the
-app icon, and creates a desktop entry — no `sudo`, nothing touches `/usr`.
+They download the latest release for your machine, **verify its SHA-256 checksum**, and install
+into your home directory. No `sudo` or administrator rights.
 
 ```bash
+# Linux and macOS
 curl -fsSL https://raw.githubusercontent.com/shlok2721-web/gmail-native/main/install.sh | bash
 ```
 
-<details>
-<summary><strong>Prefer to read the script first? Here it is — copy, paste, run.</strong></summary>
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-REPO="shlok2721-web/gmail-native"
-APP_ID="io.github.gmailnative.GmailNative"
-BIN_NAME="gmail-native"
-
-DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/${BIN_NAME}"
-BIN_DIR="$HOME/.local/bin"
-ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
-DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-
-echo "==> Checking runtime dependencies..."
-missing=()
-for lib in libgtk-4.so.1 libadwaita-1.so.0 libdbus-1.so.3; do
-  ldconfig -p 2>/dev/null | grep -q "$lib" || missing+=("$lib")
-done
-if [ "${#missing[@]}" -gt 0 ]; then
-  echo "    Missing: ${missing[*]}"
-  echo "    Debian/Ubuntu: sudo apt install libgtk-4-1 libadwaita-1-0 libdbus-1-3 gnome-keyring"
-  echo "    Fedora:        sudo dnf install gtk4 libadwaita dbus-libs gnome-keyring"
-  echo "    Arch:          sudo pacman -S gtk4 libadwaita dbus gnome-keyring"
-  echo "    Continuing anyway — install these before first launch."
-fi
-
-echo "==> Downloading latest gmail-native release..."
-mkdir -p "$DATA_DIR" "$BIN_DIR" "$ICON_DIR" "$DESKTOP_DIR"
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-
-curl -fsSL "https://github.com/${REPO}/releases/latest/download/${BIN_NAME}-linux-x86_64.tar.gz" \
-  -o "$TMP/${BIN_NAME}.tar.gz"
-tar -xzf "$TMP/${BIN_NAME}.tar.gz" -C "$TMP"
-
-install -m 0755 "$TMP/${BIN_NAME}/${BIN_NAME}" "$BIN_DIR/${BIN_NAME}"
-
-echo "==> Installing application icon..."
-cat > "$ICON_DIR/${APP_ID}.svg" <<'ICON_EOF'
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
-  <title id="title">Gmail Native — custom mail app icon</title>
-  <desc id="desc">An original glowing envelope mark in a rounded square, designed as a companion icon for a native Gmail application.</desc>
-  <!-- Full icon artwork is installed from data/icons/hicolor/scalable/apps in the repository;
-       this placeholder keeps the script short. The install.sh shipped in the repository
-       embeds the complete SVG so this file is never truncated. -->
-</svg>
-ICON_EOF
-
-echo "==> Creating desktop entry..."
-cat > "$DESKTOP_DIR/${APP_ID}.desktop" <<DESKTOP_EOF
-[Desktop Entry]
-Type=Application
-Name=Gmail Native
-GenericName=Email Client
-Comment=A native GTK client for Gmail
-Exec=$BIN_DIR/${BIN_NAME}
-Icon=${APP_ID}
-Terminal=false
-Categories=Network;Email;GTK;
-Keywords=mail;email;gmail;inbox;
-StartupNotify=true
-StartupWMClass=${APP_ID}
-DBusActivatable=false
-DESKTOP_EOF
-
-command -v update-desktop-database >/dev/null 2>&1 && \
-  update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
-command -v gtk-update-icon-cache >/dev/null 2>&1 && \
-  gtk-update-icon-cache -f -t "$(dirname "$(dirname "$ICON_DIR")")" >/dev/null 2>&1 || true
-
-case ":$PATH:" in
-  *":$BIN_DIR:"*) ;;
-  *) echo "==> Add '$BIN_DIR' to your PATH to run 'gmail-native' from a terminal." ;;
-esac
-
-echo "==> Done. Launch 'Gmail Native' from your app menu, or run: $BIN_DIR/${BIN_NAME}"
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/shlok2721-web/gmail-native/main/install.ps1 -OutFile install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-> The script's own copy in `install.sh` embeds the **full** attached icon artwork (the
-> glowing-envelope mark shown at the top of this README) rather than the shortened
-> placeholder above — the placeholder here exists only to keep this README readable.
+Prefer to read first? Both scripts are short: [`install.sh`](install.sh), [`install.ps1`](install.ps1).
+The checksum is published beside the archive, so it catches corrupted downloads but not a
+compromised release; if that matters to you, build from source.
 
-</details>
+### Build from source
 
-### Manual install
-
-1. Download `gmail-native-linux-x86_64.tar.gz` from [Releases](../../releases).
-2. Extract it; it contains the `gmail-native` executable plus its bundled `data/` assets.
-3. Run the executable directly, or place it on your `PATH` and use the `.desktop` file under
-   `data/desktop/` plus the icon under `data/icons/hicolor/scalable/apps/`.
-
-### Arch Linux
-
-A `PKGBUILD` is included under `packaging/`:
+You need Rust **1.98 or newer**, a C compiler, `make` and `perl` (SQLCipher and OpenSSL are built
+from source and linked in statically). No GTK, libadwaita or D-Bus development packages.
 
 ```bash
-cd packaging
-makepkg -si
+git clone https://github.com/shlok2721-web/gmail-native
+cd gmail-native
+cargo build --release --locked
+# the binary is target/release/gmail-native  (gmail-native.exe on Windows)
 ```
+
+Arch Linux users can use the `PKGBUILD` in [`packaging/`](packaging/).
+
+---
+
+## Platform notes
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| Window system | X11 or Wayland, loaded at run time, plus a working OpenGL driver | Native | Native |
+| Secret storage | Any Secret Service provider: GNOME Keyring, KWallet, KeePassXC | Credential Manager | Keychain |
+| Settings | `~/.config/gmail-native/` | `%APPDATA%\gmail-native\` | `~/Library/Application Support/gmail-native/` |
+| Encrypted cache | `~/.local/share/gmail-native/` | `%APPDATA%\gmail-native\` | `~/Library/Application Support/gmail-native/` |
+| Notifications | Any `org.freedesktop.Notifications` daemon | Windows toast | Notification Center |
+| File dialogs | `xdg-desktop-portal` | Native | Native |
+
+- **Linux:** the binary links only glibc, so it runs on any mainstream distribution from the
+  last few years (Debian 12+, Ubuntu 22.04+, Fedora, Arch, openSUSE, …).
+  Minimal window managers need a Secret Service provider running (for example
+  `keepassxc`, `gnome-keyring` or `kwalletd`) and, for the attachment "Save as" dialog, an
+  `xdg-desktop-portal` backend. Fonts are found wherever your distribution keeps them.
+- **Windows:** the binary is not code-signed, so SmartScreen may warn on first launch.
+- **macOS:** the binary is not notarised. If Gatekeeper blocks a downloaded copy, run
+  `xattr -d com.apple.quarantine gmail-native` once (the installer script is not affected).
+
+---
+
+## Rich HTML rendering with Blitz (optional)
+
+The default HTML view is a small, bounded, email-safe renderer. For layout-heavy newsletters
+you can build a variant that also offers a **Rich view** button on each message, powered by
+[**Blitz**](https://github.com/DioxusLabs/blitz) (the Stylo CSS engine from Firefox/Servo, Taffy
+layout, Parley text shaping and the Vello CPU rasteriser):
+
+```bash
+cargo build --release --locked --features blitz
+```
+
+It is off by default and built for safety rather than convenience:
+
+- **Isolated.** Blitz never runs inside the mail client. Each render happens in a short-lived
+  child process (the same executable started with an internal flag) that has no account, keyring
+  or database access, and the parent enforces limits on input size, output size and wall-clock
+  time (15 s). A crash or hang in the engine costs one message's rich view, not your session.
+- **Sanitized input only.** The engine only ever sees HTML that went through the same allow-list
+  sanitizer, with images and `url(...)` values removed on top. It is given no network provider,
+  so it cannot fetch anything.
+- **A picture, not a page.** The result is a bitmap: images are not shown and links are not
+  clickable in rich view. One click returns to the standard view.
+- **Experimental.** Blitz is still in beta, so its crates are pinned to one exact, mutually
+  compatible release set (see `Cargo.toml`). Building it needs `libfontconfig1-dev` (Debian/Ubuntu)
+  or `fontconfig-devel` (Fedora) on Linux. CI builds and tests this variant in a separate,
+  non-blocking job.
 
 ---
 
 ## Configuration
 
-| Item | Location |
-|---|---|
-| Settings | `~/.config/gmail-native/config.toml` |
-| Custom icon overrides | `~/.config/gmail-native/icons/` |
-| Encrypted mail cache | `$XDG_DATA_HOME/gmail-native/cache/` (default `~/.local/share/gmail-native/cache/`) |
-| Bundled icon unpack cache | `$XDG_CACHE_HOME/gmail-native/bundled-icons` |
-| OAuth tokens, cache key | System Secret Service (**not** a file — see [Security](SECURITY.md)) |
-
-`config.toml` changes only when you change something — by hand (re-read within a couple of
-seconds) or through an explicit in-app action. Nothing secret is ever written there; see
-[SECURITY.md](SECURITY.md) for what's stored in the keyring instead.
-
-<details>
-<summary><strong>Replacing an icon</strong></summary>
-
-<br>
-
-On first launch the app creates `<IconName>.png.inactive` in `~/.config/gmail-native/icons/`
-for every icon that has no override yet. Save a real `<IconName>.svg` or `<IconName>.png`
-next to it and restart — that icon is replaced. Existing files are never overwritten, and a
-placeholder renamed without real artwork inside is ignored.
-
-</details>
+`config.toml` in the settings directory above changes only when you change something (by hand,
+re-read within a couple of seconds, or through an in-app action). Nothing secret is ever written
+there. User icon overrides live in `icons/` next to it.
 
 ---
 
 ## Layout
 
 ```
-src/models/   GTK-free domain types (labels, threads, messages, actions) + unit tests
-src/gmail/    OAuth, keyring, Gmail API client, MIME, quota pacing, attachments
-src/db/       SQLCipher schema, key management, cache queries and FTS5 search
-src/mail/     MIME body parsing, HTML sanitization, bounded DOM and GTK renderer
-src/sync.rs   Cache-first loading and per-view incremental history sync
-src/session.rs  sign-in / restore / sign-out orchestration
-src/ui/       Relm4 components: window, header, sidebar, inbox, conversation, compose
-data/         Desktop entry, AppStream metainfo, bundled icon pack, GTK stylesheets
-packaging/    Arch Linux PKGBUILD
+src/models/       Plain domain types (labels, threads, messages, actions) + unit tests
+src/gmail/        OAuth, keyring access, Gmail API client, MIME, quota pacing, attachments
+src/db/           SQLCipher schema, key management, cache queries and FTS5 search
+src/mail/         MIME body parsing, HTML sanitization, bounded DOM
+src/gui/          egui interface: window, sidebar, list, conversation, compose, settings
+src/rich_render.rs  Optional Blitz renderer and its isolated child process (feature `blitz`)
+src/notifier.rs   Headless new-mail notifier
+data/             Desktop entry, AppStream metainfo, application icon
+packaging/        Arch Linux PKGBUILD
 ```
 
-## Tests
+## Tests and CI
 
-`cargo test` runs the Rust unit-test suite: GTK-free domain, MIME, cache and sync tests, plus
-HTML-sanitizer and CSS-parser tests. CI runs this, `cargo clippy -- -D warnings`, and
-`cargo fmt --check` on every push (`.github/workflows/build-optimized.yml`).
+Every push runs, on GitHub Actions: `cargo fmt --check`, `cargo clippy -D warnings`, the test
+suite on Linux, Windows and macOS, release builds for five targets, CodeQL, OSV-Scanner and
+OpenSSF Scorecard. Pushing a `v*` tag publishes the archives and `SHA256SUMS` as a release.
+Logs of each job are uploaded as artifacts. Nothing in CI commits back to the repository.
 
----
+## Current limitations
 
-## Current Limitations
-
-- Linux only; English interface only.
-- The cache-backed initial view does not provide additional cached pages — older mail is
-  reached through live Gmail search once the local window is exhausted.
+- English interface only.
+- Older mail beyond the local window is reached through live Gmail search.
 - Inline `cid:` image bytes are never cached and are refetched when a message reopens.
+- The optional rich view shows no images and no clickable links.
 
 ---
-## Licence 
+
+## Credits
+
+Gmail Native stands on a lot of excellent open-source work. Thank you to every author and
+maintainer below, and to all the transitive dependencies listed in `Cargo.lock` that are not
+named here.
+
+| Project | Used for |
+|---|---|
+| [egui / eframe](https://github.com/emilk/egui) (Emil Ernerfeldt and contributors) | The whole user interface and window/OpenGL integration |
+| [egui-phosphor](https://github.com/amPerSAND/egui-phosphor) and [Phosphor Icons](https://phosphoricons.com) | Icon font |
+| [**Blitz**](https://github.com/DioxusLabs/blitz) (DioxusLabs), [Stylo](https://github.com/servo/stylo) (Servo), [Taffy](https://github.com/DioxusLabs/taffy), [Parley](https://github.com/linebender/parley) and [Vello](https://github.com/linebender/vello) (Linebender), [AnyRender](https://github.com/DioxusLabs/anyrender) | Optional rich HTML rendering |
+| [Rust](https://www.rust-lang.org) and the [Tokio](https://github.com/tokio-rs/tokio) async runtime | Language, toolchain, networking runtime |
+| [reqwest](https://github.com/seanmonstar/reqwest) and [rustls](https://github.com/rustls/rustls) | HTTPS client and TLS |
+| [rusqlite](https://github.com/rusqlite/rusqlite), [SQLCipher](https://github.com/sqlcipher/sqlcipher) (Zetetic) and [OpenSSL](https://www.openssl.org) | Encrypted local cache |
+| [ammonia](https://github.com/rust-ammonia/ammonia) | HTML sanitization |
+| [html5ever / markup5ever_rcdom](https://github.com/servo/html5ever) and [cssparser](https://github.com/servo/rust-cssparser) (Servo) | HTML and CSS parsing |
+| [css-inline](https://github.com/Stranger6667/css-inline) | CSS inlining for sent HTML |
+| [html2text](https://github.com/jugglerchris/rust-html2text) | Plain-text alternative of HTML |
+| [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark) | Markdown compose mode |
+| [mail-parser](https://github.com/stalwartlabs/mail-parser) and [mail-builder](https://github.com/stalwartlabs/mail-builder) (Stalwart Labs) | Reading and building MIME messages |
+| [keyring-rs](https://github.com/open-source-cooperative/keyring-rs) (`keyring-core` and the Secret Service, Windows and Apple stores) | Secure token storage |
+| [jiff](https://github.com/BurntSushi/jiff) (Andrew Gallant) | Dates and times |
+| [notify-rust](https://github.com/hoodie/notify-rust) | Desktop notifications |
+| [rfd](https://github.com/PolyMeilex/rfd) | Native file dialogs |
+| [open](https://github.com/Byron/open-rs) | Opening links in the default browser |
+| [image](https://github.com/image-rs/image) | Image decoding |
+| [serde](https://github.com/serde-rs/serde), [toml](https://github.com/toml-rs/toml), [tracing](https://github.com/tokio-rs/tracing), [thiserror](https://github.com/dtolnay/thiserror), [url](https://github.com/servo/rust-url), [dirs](https://github.com/soc/dirs-rs) | Serialisation, config, logging, errors, URLs, platform directories |
+| [base64](https://crates.io/crates/base64), [sha2](https://crates.io/crates/sha2), [rand](https://crates.io/crates/rand), [bytes](https://crates.io/crates/bytes), [mime_guess](https://crates.io/crates/mime_guess) | Encoding, hashing, randomness, buffers, MIME types |
+
+If you spot a project that should be credited here, please open an issue or a pull request.
+
+---
+
+## Licence
 
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm--Noncommercial-blue.svg)](https://polyformproject.org/licenses/noncommercial/1.0.0)
+
+Each dependency keeps its own licence; see the linked projects.
 
 ---
 

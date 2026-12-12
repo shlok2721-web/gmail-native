@@ -1,4 +1,4 @@
-//! Refresh-token storage in the desktop Secret Service (GNOME Keyring / KWallet).
+//! Refresh-token storage in the operating system's credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service).
 //! Tokens are never written to disk by this application and never logged.
 //!
 //! The OAuth client credentials use the same service in [`super::credential_store`].
@@ -12,20 +12,20 @@ pub(super) fn keyring_error(error: impl std::fmt::Display) -> AppError {
 }
 
 /// Maps a keyring failure to something a person can act on. Neither variant carries a
-/// secret: they describe the D-Bus / Secret Service failure only.
+/// secret: they describe the credential-store failure only.
 pub(super) fn from_keyring(error: crate::secret_store::Error) -> AppError {
     match error {
         crate::secret_store::Error::NoStorageAccess(_)
         | crate::secret_store::Error::PlatformFailure(_) => AppError::Keyring(
-            "the Secret Service could not be reached. Make sure GNOME Keyring (or KWallet) \
-                 is running and unlocked, then try again."
+            "the system credential store could not be reached. On Linux make sure a Secret Service \
+                 provider (GNOME Keyring, KWallet, KeePassXC...) is running and unlocked, then try again."
                 .to_owned(),
         ),
         other => keyring_error(other),
     }
 }
 
-/// The keyring API is blocking (D-Bus), so it always runs on the blocking pool.
+/// The keyring API is blocking (OS vault calls), so it always runs on the blocking pool.
 pub(super) async fn blocking<T, F>(work: F) -> Result<T>
 where
     T: Send + 'static,

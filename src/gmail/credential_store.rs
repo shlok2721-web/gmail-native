@@ -1,8 +1,8 @@
-//! The Google OAuth *client* (client ID + client secret) in the Secret Service.
+//! The Google OAuth *client* (client ID + client secret) in the operating system's credential store.
 //!
 //! Before this module the client had to be typed into `config.toml` or exported as
 //! environment variables, which left the secret in a plain file. Now the app asks for it
-//! once, stores it in GNOME Keyring next to the refresh token, and never writes it to disk.
+//! once, stores it in the system credential store next to the refresh token, and never writes it to disk.
 //!
 //! Lookup order (see [`choose`]): environment variables, then the keyring, then a legacy
 //! `[oauth]` section of `config.toml`. A legacy section is moved into the keyring on first

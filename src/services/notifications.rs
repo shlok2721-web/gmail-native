@@ -1,56 +1,72 @@
-//! Desktop notifications through GIO (`GNotification`), which talks to the notification
-//! daemon or the desktop portal. libnotify is not needed.
+//! Desktop notifications through the operating system's own mechanism: the freedesktop
+//! notification service on Linux, toast notifications on Windows, the notification centre on
+//! macOS (all through `notify-rust`; no GTK or GIO).
 //!
-//! Clicking a notification activates the application action `app.open-thread` with the
-//! conversation id (empty = just show the window). The notification is attributed to the
-//! application through its id, so a desktop file named `<APP_ID>.desktop` must be installed.
-
-use relm4::gtk::gio;
-use relm4::gtk::glib;
-use relm4::gtk::glib::prelude::*;
-use relm4::gtk::prelude::*;
+//! On Linux a click on a notification is reported back (`on_click` with the conversation id,
+//! empty meaning "just show the window"). Windows and macOS toasts are shown without click
+//! handling; opening the window from the taskbar or dock works as usual.
 
 use crate::models::notify::Notice;
 
-const OPEN_THREAD: &str = "open-thread";
-const QUIT: &str = "quit";
+const APP_NAME: &str = "Gmail Native";
+/// How long a notification stays up, in milliseconds.
+const EXPIRE_MS: u32 = 15_000;
 
-/// Registers `app.open-thread` and `app.quit` (Ctrl+Q). Call once, when the window exists.
-pub fn install_actions(on_open: impl Fn(String) + 'static) {
-    let app = relm4::main_application();
-
-    let open = gio::SimpleAction::new(OPEN_THREAD, Some(glib::VariantTy::STRING));
-    open.connect_activate(move |_, parameter| {
-        let thread = parameter
-            .and_then(|value| value.get::<String>())
-            .unwrap_or_default();
-        on_open(thread);
-    });
-    app.add_action(&open);
-
-    let quit = gio::SimpleAction::new(QUIT, None);
-    quit.connect_activate(|_, _| relm4::main_application().quit());
-    app.add_action(&quit);
-    app.set_accels_for_action("app.quit", &["<Primary>q"]);
-}
-
-pub fn send(notice: &Notice) {
-    let notification = gio::Notification::new(&notice.title);
-    if !notice.body.is_empty() {
-        notification.set_body(Some(&notice.body));
+/// FNV-1a hash of the notice key, used as a replace id so a newer notice about the same
+/// conversation replaces the older one instead of stacking.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn replace_id(key: &str) -> u32 {
+    let mut hash: u32 = 2_166_136_261;
+    for byte in key.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(16_777_619);
     }
-    notification.set_priority(gio::NotificationPriority::Normal);
-    let target = notice
-        .thread
-        .as_ref()
-        .map(|thread| thread.as_str().to_owned())
-        .unwrap_or_default()
-        .to_variant();
-    notification.set_default_action_and_target_value(&format!("app.{OPEN_THREAD}"), Some(&target));
-    relm4::main_application().send_notification(Some(&notice.key), &notification);
+    hash.max(1)
 }
 
-/// Removes the notification of a conversation the user has now opened.
-pub fn withdraw_thread(thread_id: &str) {
-    relm4::main_application().withdraw_notification(&format!("thread-{thread_id}"));
+/// Shows `notice` and blocks until it is dismissed, clicked or expires. Call from a thread
+/// that may block (a plain `std::thread` or `spawn_blocking`).
+pub fn show_blocking(notice: &Notice, on_click: impl FnOnce(String)) {
+    let mut note = notify_rust::Notification::new();
+    note.appname(APP_NAME)
+        .summary(&notice.title)
+        .timeout(notify_rust::Timeout::Milliseconds(EXPIRE_MS));
+    if !notice.body.is_empty() {
+        note.body(&notice.body);
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        note.id(replace_id(&notice.key));
+        let thread = notice.thread.as_ref().map(|id| id.as_str().to_owned());
+        if thread.is_some() {
+            note.action("default", "Open");
+        }
+        match note.show() {
+            Ok(handle) => {
+                handle.wait_for_action(|action| {
+                    if action == "default" {
+                        on_click(thread.clone().unwrap_or_default());
+                    }
+                });
+            }
+            Err(error) => tracing::warn!(%error, "could not show a notification"),
+        }
+    }
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    {
+        let _ = on_click;
+        if let Err(error) = note.show() {
+            tracing::warn!(%error, "could not show a notification");
+        }
+    }
+}
+
+/// Shows `notice` on its own thread; `on_click` runs there when the person clicks it.
+pub fn send(notice: Notice, on_click: impl FnOnce(String) + Send + 'static) {
+    let spawned = std::thread::Builder::new()
+        .name("gmail-native-notice".into())
+        .spawn(move || show_blocking(&notice, on_click));
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "could not start the notification thread");
+    }
 }

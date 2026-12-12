@@ -57,11 +57,26 @@ const ALLOWED_TAGS: &[&str] = &[
 
 /// Returns HTML with a deliberately small, email-oriented subset of markup.
 pub fn sanitize(raw: &str) -> String {
+    sanitize_inner(raw, true)
+}
+
+/// Like [`sanitize`], but for the optional Blitz "rich view" (`rich_render`): the output has no
+/// `<img>` at all and no `background` shorthand (which can carry a `url(...)`), so nothing in it
+/// can ask the rendering engine to fetch or decode an image, remote or inline.
+pub fn sanitize_for_rich_view(raw: &str) -> String {
+    sanitize_inner(raw, false)
+}
+
+fn sanitize_inner(raw: &str, images: bool) -> String {
     if raw.is_empty() || raw.len() > MAX_HTML_BYTES {
         return String::new();
     }
 
-    let tags: HashSet<&str> = ALLOWED_TAGS.iter().copied().collect();
+    let tags: HashSet<&str> = ALLOWED_TAGS
+        .iter()
+        .copied()
+        .filter(|tag| images || *tag != "img")
+        .collect();
     let mut attributes: HashMap<&str, HashSet<&str>> = HashMap::new();
     attributes.insert("a", ["href", "title"].into_iter().collect());
     attributes.insert(
@@ -90,11 +105,12 @@ pub fn sanitize(raw: &str) -> String {
     }
 
     let generic_attributes: HashSet<&str> = ["style", "dir"].into_iter().collect();
-    let style_properties: HashSet<&str> = [
+    let mut style_properties: HashSet<&str> = [
         "color",
         "background-color",
         // Email clients commonly use the solid-colour `background` shorthand on table
-        // cells. The renderer accepts it only when its entire value is a single colour.
+        // cells. The native renderer accepts it only when its entire value is a single
+        // colour; the rich view drops it altogether (see below).
         "background",
         "padding",
         "padding-top",
@@ -115,6 +131,9 @@ pub fn sanitize(raw: &str) -> String {
     ]
     .into_iter()
     .collect();
+    if !images {
+        style_properties.remove("background");
+    }
     let clean_content_tags: HashSet<&str> = [
         "script", "style", "title", "noscript", "iframe", "object", "embed", "template", "head",
     ]
@@ -377,6 +396,20 @@ pub fn sanitize_outgoing(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rich_view_variant_has_no_images_or_background_urls() {
+        let safe = sanitize_for_rich_view(
+            r#"<p style="color:#111;background:url(https://t.example/x.png)">Hi</p>
+               <img src="https://t.example/pixel.gif" alt="x">
+               <img src="cid:abc">"#,
+        );
+        assert!(!safe.contains("<img"));
+        assert!(!safe.contains("url("));
+        assert!(!safe.contains("t.example"));
+        assert!(safe.contains("Hi"));
+        assert!(safe.contains("color"));
+    }
 
     #[test]
     fn strips_active_content_and_dangerous_attributes() {

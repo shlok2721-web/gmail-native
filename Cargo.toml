@@ -3,21 +3,16 @@ name = "gmail-native"
 version = "0.5.0"
 edition = "2021"
 rust-version = "1.98"  # mail-parser 1.x requires 1.98
-description = "A native GTK4 / libadwaita client for Gmail"
+description = "A small, security-focused, cross-platform (Linux / Windows / macOS) native Gmail client built on egui"
+repository = "https://github.com/shlok2721-web/gmail-native"
+readme = "README.md"
+license-file = "LICENSE"
+keywords = ["gmail", "email", "egui", "desktop", "privacy"]
+categories = ["email", "gui"]
 
-# The crate is split into a library (everything in `src/`) plus two binaries: the GTK4 /
-# libadwaita client (`gmail-native`) and a background helper (`gmail-native-notifier`,
-# src/bin/notifier.rs) that never calls into `ui`/`app` — no `gtk::init`, no window, no
-# widget tree, no CSS/theme, no event loop, so none of GTK's own memory use (widgets,
-# fonts/glyph caches, image/CSS caches) exists in that process. Both binaries still link
-# against the one `gmail_native` rlib, which (because `relm4`/gtk4/libadwaita are
-# ordinary crate-level dependencies, used by the `ui`/`app` modules the notifier never
-# calls) may still end up with those shared libraries in its dynamic section depending on
-# your toolchain's linking behaviour — check with `ldd target/release/gmail-native-notifier`
-# after building. If you want that guaranteed absent too (not just unused), the robust
-# fix is a Cargo workspace split (a `gmail-native-core` library crate with no GTK
-# dependency, consumed by both a `gmail-native` GTK binary crate and this notifier as a
-# separate crate) — a bigger refactor than this patch attempts.
+# One crate, one binary. `gmail-native --background` runs the headless new-mail notifier
+# (src/notifier.rs) from the same executable, so there is a single file to ship and no GUI
+# state is ever created in that mode.
 [lib]
 name = "gmail_native"
 path = "src/lib.rs"
@@ -26,18 +21,16 @@ path = "src/lib.rs"
 name = "gmail-native"
 path = "src/main.rs"
 
-[[bin]]
-name = "gmail-native-notifier"
-path = "src/bin/notifier.rs"
-
 [dependencies]
-# UI: GTK4 + libadwaita through Relm4. `gnome_45` enables GTK 4.12 / libadwaita 1.4.
-# Relm4 also provides the tokio runtime used by `relm4::spawn`.
-relm4 = { version = "0.9", features = ["libadwaita", "gnome_45"] }
+# UI: egui through eframe, OpenGL (glow) backend only. No GTK, no libadwaita, no GNOME
+# services; the same code runs on Linux (X11/Wayland), Windows and macOS.
+#   default_fonts: egui's small built-in fonts (we add one icon font on top).
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+egui = { version = "0.38", default-features = false }
+egui-phosphor = { version = "0.15", default-features = false, features = ["subset"] }
 
-# Async + HTTP (Gmail REST API only, TLS via rustls, HTTPS enforced in code)
-# "macros" (for `#[tokio::main]`) and "process" (to run `notify-send`/relaunch the GUI)
-# are used only by `gmail-native-notifier`; the GTK binary ignores them.
+# Async + HTTP (Gmail REST API only, TLS via rustls, HTTPS enforced in code). The runtime is a
+# single background thread (`platform::runtime`), so no multi-thread scheduler is linked in.
 tokio = { version = "1", features = ["rt", "net", "io-util", "time", "sync", "macros", "process"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 serde_json = "1"
@@ -49,87 +42,113 @@ sha2 = "0.10"
 base64 = "0.22"
 rand = "0.8"
 
-# Refresh-token storage in the desktop Secret Service (needs libdbus-1 at build time).
-#   keyring 4 is split into `keyring-core` (the Entry API) plus one crate per store; the
-#   libdbus-backed Secret Service store with pure-Rust crypto matches what keyring 3's
-#   `sync-secret-service` + `crypto-rust` gave us. This also drops the unmaintained
-#   zbus 4 / zvariant / zbus_names / zvariant_derive chain keyring 3 carried in its lockfile.
-#   See `src/secret_store.rs`.
+# Refresh-token storage in the operating system's own credential store:
+#   Windows Credential Manager, macOS Keychain, and the freedesktop Secret Service on Linux
+#   (GNOME Keyring, KWallet, KeePassXC...) through the pure-Rust zbus client, so building does
+#   not need libdbus. See `src/secret_store.rs`.
 keyring-core = "1"
-dbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 
-# Domain / persistence helpers
-# chrono (RUSTSEC-2026-0543) is unmaintained with no patched release; replaced with jiff,
-# which has no equivalent advisory and gives correct, checked civil/zoned-datetime
-# arithmetic (needed by the DST-sensitive snooze-time logic in `models/snooze.rs`).
-jiff = "1"
+# Domain / persistence helpers. `tzdb-bundle-platform` ships the time-zone database only on
+# platforms that have none of their own (Windows).
+jiff = { version = "1", features = ["tzdb-bundle-platform"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 thiserror = "2"
+dirs = "7"
+
+# Small platform helpers: open a link in the default browser, native file dialogs and desktop
+# notifications. None of them pulls in GTK.
+open = "5"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+notify-rust = { version = "4", default-features = false, features = ["z"] }
+
+# Profile photos / inline images: only the formats mail actually uses.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 
 # Logging
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "ansi"] }
 
-# M4: compose, drafts, send.
-#   mail-builder builds the RFC 822 message (RFC 2047 header encoding, MIME tree, no
-#   hostname lookup because we set our own Message-ID); mail-parser decodes received
-#   messages (charsets via `full_encoding`); html2text turns HTML-only bodies and
-#   signatures into plain text; mime_guess names an attachment's content type.
+# Compose, drafts, send.
 mail-builder = { version = "2.0.1", default-features = false }
 mail-parser = { version = "1.0.2", features = ["full_encoding"] }
 html2text = "0.17.4"
 mime_guess = "2.0.5"
 
-# M6: local cache (SQLCipher-encrypted SQLite + FTS5).
-#   `bundled-sqlcipher-vendored-openssl` compiles SQLite *as* SQLCipher and vendors the
-#   OpenSSL it needs for the cipher, so no system `sqlcipher`/`openssl` package is
-#   required at build or run time (the system library list only has plain `sqlite`,
-#   which cannot do this). FTS5 uses SQLite's built-in `porter` and `unicode61`
-#   tokenizers, so no loadable tokenizer extension or SQLite `functions` feature is needed.
+# Local cache (SQLCipher-encrypted SQLite + FTS5). `bundled-sqlcipher-vendored-openssl`
+# compiles SQLite *as* SQLCipher and vendors the OpenSSL it needs, so no system library is
+# required at build or run time on any platform (on Windows the build needs Perl).
 rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
 
-# M6: Markdown -> HTML in compose. Pure Rust, no FFI/unsafe, so it needs no exception to
-# `unsafe_code = "forbid"` below. Replaces the system `md4c` from the original library
-# list for exactly this reason; see M6-NOTES.md "Decisions" for the trade-off.
+# Markdown -> HTML in compose. Pure Rust, no unsafe.
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 
-# M6: HTML email rendering pipeline (parse + sanitize + cascade only; GTK/Pango still
-# does all layout and drawing, per the design brief). No maintained safe Rust bindings
-# exist for NetSurf's libhubbub/libdom/libcss/libwapcaplet, and hand-written FFI to them
-# would need `unsafe`, which this crate forbids — so this uses the pure-Rust, `unsafe`-free
-# equivalents from the same lineage (Servo/html5ever) instead. See M6-NOTES.md.
-#   ammonia: the security boundary — strips <script>/<style>/forms/event handlers and
-#     unsafe URL schemes through an explicit tag/attribute/style-property allow-list
-#     (`src/mail/html/sanitize.rs`, the documented HTML subset).
-#   html5ever + markup5ever_rcdom: parse the *sanitized* HTML into a DOM tree.
-#   Inline CSS is interpreted by a small property/value allow-list in `style.rs`; there is
-#     no selector engine (no embedded <style> blocks) in this first pass.
-# Versions are a matched set: ammonia 4.2 depends on html5ever ^0.40 and
-# markup5ever_rcdom 0.40 on the same, so Cargo resolves ONE html5ever. (rcdom is published
-# as `X.Y.Z+unofficial`; the older `0.5.x-unofficial` releases are semver *pre-releases*
-# that `"0.5"` does not match, which is why the previous pin could not resolve.)
-# 4.2.4 fixed CSS URL-filter bypasses; keep the patched 4.2.5+ line.
+# HTML email rendering pipeline (parse + sanitize + cascade only; egui does the layout and
+# drawing). Pure-Rust, `unsafe`-free; see `src/mail/html`.
 ammonia = "4.2.5"
 cssparser = "0.34"
 html5ever = "0.40"
 markup5ever_rcdom = "0.40"
 
-# Sending pasted HTML: CSS inliner (class/`<style>` rules and `var()` become inline styles,
-# which is the only form mail clients honour). `default-features = false` is a *privacy*
-# requirement, not a size optimisation: the default `http` and `file` features let a pasted
-# `<link rel="stylesheet" href="...">` make the app fetch a URL or read a local file.
+# Optional "rich view" for HTML mail (feature `blitz`, off by default): Blitz (Stylo CSS engine +
+# Taffy layout + Parley text, https://github.com/DioxusLabs/blitz) lays out the already-sanitized
+# message and the Vello CPU rasteriser draws it to an image. It runs in a separate, short-lived
+# child process (see src/rich_render.rs) so an engine bug can never take the mail client down.
+# All Blitz / AnyRender crates are pinned to one mutually compatible release set; bump them
+# together. `default-features = false` drops SVG, accessibility, WOFF and file-input support,
+# none of which mail needs and all of which add attack surface.
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["system-fonts"], optional = true }
+blitz-html = { version = "=0.3.0-beta.7", optional = true }
+blitz-paint = { version = "=0.3.0-beta.7", default-features = false, optional = true }
+blitz-traits = { version = "=0.3.0-beta.7", default-features = false, optional = true }
+anyrender = { version = "=0.16.0", optional = true }
+anyrender_vello_cpu = { version = "=0.20.0", optional = true }
+
+# Sending pasted HTML: CSS inliner. `default-features = false` is a *privacy* requirement:
+# the default `http` and `file` features would let a pasted `<link>` make the app fetch a URL
+# or read a local file.
 css-inline = { version = "0.25", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-tokio-crypto-rust"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 
+# `demo` fills the window with sample mail (no account needed). Development aid for
+# screenshots and UI checks; never enabled in release builds.
+[features]
+# Rich HTML rendering through Blitz, isolated in a child process. See the README.
+blitz = [
+    "dep:blitz-dom",
+    "dep:blitz-html",
+    "dep:blitz-paint",
+    "dep:blitz-traits",
+    "dep:anyrender",
+    "dep:anyrender_vello_cpu",
+]
+demo = []
+
 [lints.rust]
 unsafe_code = "forbid"
 
+# Lighter debug builds: full DWARF for this dependency tree makes a half-gigabyte binary.
+[profile.dev]
+debug = "line-tables-only"
+
+# Size-optimised release build.
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"
+# Arithmetic overflow aborts instead of silently wrapping: for a program that parses
+# untrusted mail, a crash is safer than a quietly wrong length or index.
+overflow-checks = true

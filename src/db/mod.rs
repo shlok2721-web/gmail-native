@@ -1,6 +1,6 @@
 //! The local mail cache: an SQLCipher-encrypted SQLite database, one file per signed-in
 //! account (see `Config::cache_db_path`), opened with a random key held only in the
-//! Secret Service (see `db::key`).
+//! system credential store (see `db::key`).
 //!
 //! `rusqlite::Connection` is synchronous, so every access goes through
 //! [`tokio::task::spawn_blocking`] via [`CacheDb::run`]; callers never block the async

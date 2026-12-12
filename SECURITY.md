@@ -1,83 +1,83 @@
 # Security Policy
 
-Gmail Native is a Gmail-only desktop client. It talks to the Gmail REST API over HTTPS and
-keeps secrets in your system keyring, so the project treats credential handling, local
-storage and HTML rendering as its main attack surface. This document explains what the app
-does to protect your account and data, and how to report a problem.
+Gmail Native is a Gmail-only desktop client for Linux, Windows and macOS. It talks to the Gmail
+REST API over HTTPS and keeps secrets in your operating system's keyring, so the project treats
+credential handling, local storage and HTML rendering as its main attack surface. This document
+explains what the app does to protect your account and data, what it deliberately does not do,
+and how to report a problem.
 
+## How the app protects you
 
-## How the App Protects You
-
-- **No embedded web view.** Sign-in happens in your system browser (OAuth 2.0 Authorization
-  Code with PKCE); the app never sees or handles your Google password.
-- **Secrets never touch disk.** The OAuth client ID/secret, the refresh token, and the
-  per-account local-cache encryption key are stored only in the desktop Secret Service
-  (GNOME Keyring / KWallet), each under its own keyring entry so one can be rotated or wiped
-  without touching the others. If no Secret Service is reachable, the app refuses to fall
-  back to a plain-text file and tells you instead.
+- **No embedded web view.** Sign-in happens in your system browser (OAuth 2.0 Authorization Code
+  with PKCE); the app never sees your Google password.
+- **Secrets never touch disk.** The OAuth client, the refresh token and the per-account cache
+  encryption key are stored only in the OS keyring (Secret Service on Linux, Credential Manager on
+  Windows, Keychain on macOS), each under its own entry. If no keyring is reachable the app
+  refuses to fall back to a plain-text file and tells you instead.
 - **Encrypted local cache.** Cached mail lives in a SQLCipher-encrypted SQLite database
-  (`bundled-sqlcipher-vendored-openssl`, so no system OpenSSL/SQLCipher package is trusted
-  at build or run time) keyed by the random, keyring-held cache key. Signing out deletes the
-  key before deleting the database file.
-- **HTTPS only.** All Gmail API traffic goes through `reqwest` with `rustls` (no OpenSSL in
-  the network path); HTTP URLs are rejected in code, not just by convention.
-- **Sanitized HTML, not a browser.** Incoming HTML mail is parsed and passed through an
-  explicit allow-list sanitizer (`ammonia`) before anything reaches the screen: `<script>`,
-  `<style>`, forms, event handlers and non-`http(s)`/`mailto` URLs are stripped. The result is
-  laid out by native GTK/Pango widgets, not an HTML/JS engine, so there is no embedded
-  renderer to sandbox. Remote images are blocked by default until you explicitly allow them
-  for a message.
-- **No `unsafe` Rust.** `unsafe_code = "forbid"` is set at the crate level; every dependency
-  that would otherwise need `unsafe` FFI (HTML parsing, CSS inlining) was chosen specifically
-  because it has a pure-Rust, `unsafe`-free implementation.
-- **Minimal OAuth scope and token handling.** Tokens are requested only for Gmail access,
-  refreshed in the background, and a legacy plain-text `[oauth]` config section (from older
-  builds) is migrated into the keyring and deleted from disk on first start.
+  (`bundled-sqlcipher-vendored-openssl`, so no system SQLite, SQLCipher or OpenSSL is trusted at
+  build or run time), keyed by the random, keyring-held cache key. Signing out deletes the key
+  before the database file.
+- **Private files.** Files the app writes (settings, cache, saved attachments) are created
+  readable by the owner only where the platform supports it.
+- **HTTPS only.** All Gmail traffic goes through `reqwest` with `rustls`; plain HTTP URLs are
+  rejected in code.
+- **Sanitized HTML, not a browser.** Incoming HTML is parsed and passed through an explicit
+  allow-list sanitizer (`ammonia`) before anything reaches the screen: scripts, styles from
+  outside, forms, event handlers and any URL scheme other than `http(s)`/`mailto` are removed.
+  The default renderer is a small native layout engine, not an HTML/JS engine. Remote images are
+  blocked until you allow them for a message.
+- **Optional Blitz rich view is isolated.** When built with `--features blitz`, the Blitz engine
+  runs only in a separate, short-lived child process that has no keyring, account or database
+  access and no network provider. It receives HTML that is sanitized again with images and
+  `url(...)` removed, and the parent enforces input/output size limits and a 15 s time limit. See
+  `src/rich_render.rs`. This reduces, but does not eliminate, the risk of a bug in a young CSS
+  engine: the child is a normal unprivileged process, not an OS-level sandbox.
+- **No `unsafe` Rust in this crate** (`unsafe_code = "forbid"`), and release builds keep
+  arithmetic overflow checks on, so a malformed message ends in a controlled abort rather than a
+  silently wrong length or index.
+- **Minimal OAuth scope.** Tokens are requested only for Gmail access.
 
-## Continuous Security Checks
+## What it does not do
 
-Every push and pull request runs:
+- It does not sandbox itself at the operating-system level (no seccomp, AppContainer or macOS
+  sandbox profile).
+- Release binaries are not code-signed or notarised, so Windows SmartScreen and macOS Gatekeeper
+  may warn. Verify the published SHA-256 sums, or build from source.
+- On a machine where another process of your own user can read your session, a keyring unlocked
+  by you is readable by that process too. That is how every desktop keyring works.
+- Attachments are saved where you choose and never opened automatically; treat them as you would
+  any download.
+
+## Continuous security checks
 
 | Workflow | Purpose |
 | --- | --- |
 | `codeql.yml` | Static analysis of the Rust source (CodeQL) |
-| `osv-scanner-pr.yml` / `osv-scanner-scheduled.yml` | Dependency vulnerability scanning (OSV), on every PR and on a schedule |
-| `scorecard.yml` | OpenSSF Scorecard (pinned actions, least-privilege workflow tokens, dependency-update automation) |
-| `build-optimized.yml` | `cargo fmt`, `cargo clippy -D warnings`, and the full test suite, on every push |
+| `osv-scanner-pr.yml` / `osv-scanner-scheduled.yml` | Dependency vulnerability scanning (OSV) on pull requests and on a schedule |
+| `scorecard.yml` | OpenSSF Scorecard (pinned actions, least-privilege tokens, dependency updates) |
+| `build-optimized.yml` | `cargo fmt --check`, `cargo clippy -D warnings`, tests on Linux/Windows/macOS, release builds with SHA-256 sums |
 
-`.github/dependabot.yml` keeps both Cargo and GitHub Actions dependencies up to date
-automatically. GitHub Actions steps call external actions by pinned commit SHA, not by
-mutable tag, and workflow tokens are scoped to `contents: read` by default with `write`
-granted only to the one job/step that needs it.
+`.github/dependabot.yml` keeps Cargo and GitHub Actions dependencies current. Actions are pinned
+by commit SHA, workflow tokens default to `contents: read`, and only the tag-triggered release
+job can write. CI never commits to the repository.
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-Please **do not** open a public GitHub issue for a security vulnerability.
+Please **do not** open a public issue for a security vulnerability.
 
 1. Use **[GitHub Security Advisories](../../security/advisories/new)** on this repository to
-   report privately, or contact the maintainer directly through the contact details on their
-   GitHub profile if the advisory form is unavailable.
-2. Include: the version/commit you tested, your distribution and GTK/libadwaita versions, a
-   minimal reproduction, and the potential impact (credential exposure, memory safety,
-   sanitizer bypass, etc.).
+   report privately, or use the contact details on the maintainer's GitHub profile.
+2. Include the version or commit, your operating system, a minimal reproduction and the
+   potential impact (credential exposure, memory safety, sanitizer bypass, …).
 3. You should get an initial response within **5 business days**.
-4. If the report is confirmed, a fix is prioritized ahead of feature work, and a new release
-   is cut. Credit is given in the release notes unless you ask to stay anonymous.
-5. If a report is declined (not reproducible, out of scope, or a duplicate), you'll get an
-   explanation of why.
+4. Confirmed reports are fixed ahead of feature work and shipped in a new release. Credit is
+   given in the release notes unless you prefer to stay anonymous.
+5. Declined reports (not reproducible, out of scope, duplicate) get an explanation.
 
-### Out of Scope
+### Out of scope
 
-- Vulnerabilities in GTK4, libadwaita, D-Bus, your keyring daemon, or the Gmail API itself —
-  please report these upstream.
-- Issues that require a compromised keyring/Secret Service or root access to exploit.
-- Missing hardening flags on `cargo build` debug profiles (only the `--release` profile is a
-  distributed artifact; see `README.md`).
-
-## Known, Accepted Limitations
-
-- `plocate`/`find`-based mail search and the "Open with…" file-type lookup trust the host
-  system's own indexes and MIME associations; Gmail Native does not sandbox what those tools
-  return.
-- RAR extraction and some archive formats depend on optional system tools (`unrar`, `7z`);
-  if you don't trust an archive's source, extract it with a tool you trust instead.
+- Vulnerabilities in your operating system, keyring daemon, browser or the Gmail API itself;
+  please report those upstream.
+- Issues that need a compromised keyring or administrator/root access to exploit.
+- Debug builds; only `--release` builds are distributed.

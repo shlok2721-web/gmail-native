@@ -2,11 +2,11 @@
 Type=Application
 Name=Gmail Native
 GenericName=Email Client
-Comment=A native GTK client for Gmail
+Comment=A small, private, native Gmail client
 Exec=gmail-native
 Icon=io.github.gmailnative.GmailNative
 Terminal=false
-Categories=Network;Email;GTK;
+Categories=Network;Email;
 Keywords=mail;email;gmail;inbox;
 StartupNotify=true
 StartupWMClass=io.github.gmailnative.GmailNative

@@ -1,11 +1,10 @@
-//! User preferences persisted as TOML in `$XDG_CONFIG_HOME/gmail-native/config.toml`.
+//! User preferences persisted as TOML in the platform config directory (`config.toml`).
 //!
-//! Contains no secrets. OAuth tokens never live here (they go to the Secret Service).
+//! Contains no secrets. OAuth tokens never live here (they go to the operating system's credential store).
 
 use std::fs;
 use std::path::PathBuf;
 
-use relm4::gtk::glib;
 use serde::{Deserialize, Serialize};
 
 use crate::errors::Result;
@@ -34,12 +33,12 @@ impl Density {
         }
     }
 
-    /// CSS class set on the window; the stylesheet derives row metrics from it.
-    pub fn css_class(self) -> &'static str {
+    /// Height in points of one conversation row.
+    pub fn row_height(self) -> f32 {
         match self {
-            Density::Comfortable => "gm-density-comfortable",
-            Density::Cozy => "gm-density-cozy",
-            Density::Compact => "gm-density-compact",
+            Density::Comfortable => 52.0,
+            Density::Cozy => 42.0,
+            Density::Compact => 32.0,
         }
     }
 }
@@ -231,7 +230,7 @@ impl ComposeSettings {
 
 /// Legacy, read-only home of the Google OAuth client (type "Desktop app").
 ///
-/// The app now keeps the client in the Secret Service (see
+/// The app now keeps the client in the system credential store (see
 /// `gmail::credential_store`). A `[oauth]` section found here is still honoured, moved
 /// into the keyring on first start, and no longer written back (`skip_serializing_if`),
 /// so the secret leaves the disk. `GMAIL_NATIVE_CLIENT_ID` / `GMAIL_NATIVE_CLIENT_SECRET`
@@ -262,7 +261,7 @@ pub struct Config {
     pub color_scheme: ColorSchemePref,
     pub sidebar_visible: bool,
     /// Email of the last signed-in account. The refresh token itself lives only
-    /// in the Secret Service, never in this file.
+    /// in the system credential store, never in this file.
     pub account: Option<String>,
     /// Every account that has signed in on this computer (their tokens are in the Secret
     /// Service); the account switcher lists these.
@@ -283,7 +282,7 @@ pub struct Config {
     pub inbox: InboxSettings,
     pub notifications: NotifySettings,
     pub sync: SyncSettings,
-    /// On window close, hand off to `gmail-native-notifier` — a separate, GTK-free
+    /// On window close, hand off to `gmail-native --background` — a headless
     /// process (see `crate::ipc`) — instead of quitting, so notifications keep working
     /// with far less memory than staying resident hidden would cost. Snoozed
     /// conversations only resurface while the window itself is open. Quit from the
@@ -353,8 +352,7 @@ impl Config {
     }
 
     pub fn path() -> PathBuf {
-        glib::user_config_dir()
-            .join(env!("CARGO_PKG_NAME"))
+        crate::platform::config_dir()
             .join("config.toml")
     }
 
@@ -363,16 +361,14 @@ impl Config {
     /// saving an `<IconName>.svg` (or `.png`) next to it replaces that icon. See
     /// `ui::icons::install_icon_directory`.
     pub fn icons_dir() -> PathBuf {
-        glib::user_config_dir()
-            .join(env!("CARGO_PKG_NAME"))
+        crate::platform::config_dir()
             .join("icons")
     }
 
     /// Legacy single-account contacts file; only read as a fallback when an account has no
     /// file of its own yet (see [`Self::contacts_path_for`]).
     pub fn contacts_path() -> PathBuf {
-        glib::user_data_dir()
-            .join(env!("CARGO_PKG_NAME"))
+        crate::platform::data_dir()
             .join("contacts.json")
     }
 
@@ -380,8 +376,7 @@ impl Config {
     /// [`Self::snooze_path_for`]). Snoozes are kept across sign-out on purpose: the
     /// conversations stay archived, and signing back in must still bring them home.
     pub fn snooze_path() -> PathBuf {
-        glib::user_data_dir()
-            .join(env!("CARGO_PKG_NAME"))
+        crate::platform::data_dir()
             .join("snoozed.json")
     }
 
@@ -404,8 +399,7 @@ impl Config {
     /// One database per *account*, so switching accounts never mixes mail, and
     /// sign-out can delete exactly the right file.
     pub fn cache_db_path(account_email: &str) -> PathBuf {
-        glib::user_data_dir()
-            .join(env!("CARGO_PKG_NAME"))
+        crate::platform::data_dir()
             .join("cache")
             .join(format!("{}.sqlite3", Self::safe_file_stem(account_email)))
     }
@@ -413,8 +407,7 @@ impl Config {
     /// Recipient-completion data of one account. One file per account, so switching
     /// accounts neither mixes nor overwrites them.
     pub fn contacts_path_for(account_email: &str) -> PathBuf {
-        glib::user_data_dir()
-            .join(env!("CARGO_PKG_NAME"))
+        crate::platform::data_dir()
             .join("accounts")
             .join(format!(
                 "{}.contacts.json",
@@ -424,8 +417,7 @@ impl Config {
 
     /// Pending snooze wake-ups of one account (kept across sign-out, see [`Self::snooze_path`]).
     pub fn snooze_path_for(account_email: &str) -> PathBuf {
-        glib::user_data_dir()
-            .join(env!("CARGO_PKG_NAME"))
+        crate::platform::data_dir()
             .join("accounts")
             .join(format!(
                 "{}.snoozed.json",
@@ -435,8 +427,7 @@ impl Config {
 
     /// The small shared database of profile-photo thumbnails (see `db::profiles`).
     pub fn profiles_db_path() -> PathBuf {
-        glib::user_data_dir()
-            .join(env!("CARGO_PKG_NAME"))
+        crate::platform::data_dir()
             .join("profiles.sqlite3")
     }
 
