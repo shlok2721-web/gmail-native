@@ -70,7 +70,8 @@ impl Header {
                 search.request_focus();
             }
             if search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                self.tx.emit(WindowInput::Search(self.search.trim().to_owned()));
+                self.tx
+                    .emit(WindowInput::Search(self.search.trim().to_owned()));
             }
             if search.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 if !self.search.is_empty() {
@@ -102,8 +103,16 @@ impl Header {
             .as_ref()
             .map(|a| a.email_address.clone())
             .unwrap_or_default();
-        let name = self.account.as_ref().map(|a| a.display_name.clone()).unwrap_or_default();
-        let button = ui.add(egui::Button::new("").frame(false).min_size(egui::vec2(34.0, 34.0)));
+        let name = self
+            .account
+            .as_ref()
+            .map(|a| a.display_name.clone())
+            .unwrap_or_default();
+        let button = ui.add(
+            egui::Button::new("")
+                .frame(false)
+                .min_size(egui::vec2(34.0, 34.0)),
+        );
         let rect = button.rect.shrink(2.0);
         let mut painter_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         avatar(&mut painter_ui, avatars, &email, &name, rect.height());
@@ -119,17 +128,24 @@ impl Header {
                 ui.horizontal(|ui| {
                     avatar(ui, avatars, &entry.email, &entry.display_name, 24.0);
                     if ui.button(&entry.email).clicked() {
-                        self.tx.emit(WindowInput::SwitchAccount(entry.email.clone()));
+                        self.tx
+                            .emit(WindowInput::SwitchAccount(entry.email.clone()));
                         ui.close();
                     }
                 });
             }
-            if ui.button(format!("{}  Add another account", icons::PLUS)).clicked() {
+            if ui
+                .button(format!("{}  Add another account", icons::PLUS))
+                .clicked()
+            {
                 self.tx.emit(WindowInput::AddAccountRequested);
                 ui.close();
             }
             ui.separator();
-            if ui.button(format!("{}  Sign out", icons::SIGN_OUT)).clicked() {
+            if ui
+                .button(format!("{}  Sign out", icons::SIGN_OUT))
+                .clicked()
+            {
                 self.tx.emit(WindowInput::SignOutRequested);
                 ui.close();
             }
