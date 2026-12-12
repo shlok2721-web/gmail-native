@@ -289,9 +289,7 @@ mod tests {
         // A whole-domain entry blocks it too, case-insensitively.
         assert!(new_arrivals(&known, &threads, &["@EXAMPLE.com".to_owned()]).is_empty());
         // An unrelated entry does not.
-        assert!(
-            !new_arrivals(&known, &threads, &["someoneelse@example.com".to_owned()]).is_empty()
-        );
+        assert!(!new_arrivals(&known, &threads, &["someoneelse@example.com".to_owned()]).is_empty());
     }
 
     #[test]

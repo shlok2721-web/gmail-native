@@ -5,6 +5,7 @@
 //! as a window is open again (see `ipc`). A click on a notification (Linux) reopens the window
 //! at that conversation.
 
+
 use std::collections::HashMap;
 
 use jiff::Timestamp;
@@ -16,9 +17,9 @@ use crate::gmail::credential_store;
 use crate::gmail::threads::ThreadQuery;
 use crate::gmail::token_store;
 use crate::ipc;
+use crate::services;
 use crate::models::notify::{self, NotifySettings};
 use crate::models::thread::ThreadSummary;
-use crate::services;
 
 /// Consecutive "signed out" answers tolerated before the notifier gives up. A single
 /// transient auth hiccup (token endpoint blip, keyring briefly unavailable) used to
@@ -194,12 +195,7 @@ async fn handle_page(
     let current: Seen = threads
         .iter()
         .filter(|t| is_candidate(t))
-        .map(|t| {
-            (
-                t.id.as_str().to_owned(),
-                (t.message_count, t.last_message_at),
-            )
-        })
+        .map(|t| (t.id.as_str().to_owned(), (t.message_count, t.last_message_at)))
         .collect();
 
     match known {

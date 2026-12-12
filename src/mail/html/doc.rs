@@ -457,10 +457,7 @@ impl<'a> Builder<'a> {
             .get(..4)
             .is_some_and(|scheme| scheme.eq_ignore_ascii_case("cid:"))
         {
-            let cid = src[4..]
-                .trim()
-                .trim_start_matches('<')
-                .trim_end_matches('>');
+            let cid = src[4..].trim().trim_start_matches('<').trim_end_matches('>');
             self.inline_images
                 .iter()
                 .find(|image| image.cid.eq_ignore_ascii_case(cid))
@@ -797,9 +794,7 @@ impl<'a> Builder<'a> {
             return;
         }
         let row_count = rows.len();
-        let cell_padding = bounded_dimension(attr(attrs, "cellpadding"))
-            .unwrap_or(1.0)
-            .min(40.0);
+        let cell_padding = bounded_dimension(attr(attrs, "cellpadding")).unwrap_or(1.0).min(40.0);
         let mut occupied_until = vec![0usize; MAX_TABLE_COLUMNS];
         let mut table_rows = Vec::with_capacity(row_count);
         let mut used_columns = 0usize;
@@ -1090,8 +1085,9 @@ mod tests {
         )
         .unwrap();
         assert!(doc.has_remote_images);
-        assert!(doc.blocks.iter().any(
-            |b| matches!(b, Block::Text(t) if t.runs.iter().any(|r| r.text.contains("fallback")))
-        ));
+        assert!(doc
+            .blocks
+            .iter()
+            .any(|b| matches!(b, Block::Text(t) if t.runs.iter().any(|r| r.text.contains("fallback")))));
     }
 }

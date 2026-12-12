@@ -194,9 +194,9 @@ fn rasterize(html: &str, width: u32, scale: f32) -> Option<Raster> {
         ..Default::default()
     };
     let mut doc = HtmlDocument::from_html(&page, config);
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
 
-    let css_height = doc.root_element().final_layout.size.height;
+    let css_height = doc.root_element().final_layout().size.height;
     if !css_height.is_finite() || css_height <= 0.0 {
         return None;
     }

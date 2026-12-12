@@ -104,6 +104,18 @@ jobs:
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable as of 2026-11-29; dtolnay/rust-toolchain has no version tags, so Dependabot/Renovate (configured for github-actions) must refresh this SHA to track new stable Rust releases
 
+      # Vendored OpenSSL (SQLCipher) is built with Perl. In Git Bash on Windows the first `perl`
+      # is Git's trimmed MSYS copy, which lacks modules OpenSSL's Configure needs. Use the
+      # Strawberry Perl that ships on the runner instead.
+      - name: Use Strawberry Perl for the OpenSSL build (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x "/c/Strawberry/perl/bin/perl.exe"
+          echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
+          echo 'C:\Strawberry\perl\bin' >> "$GITHUB_PATH"
+
       - name: Cache Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
@@ -145,6 +157,18 @@ jobs:
 
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable as of 2026-11-29; dtolnay/rust-toolchain has no version tags, so Dependabot/Renovate (configured for github-actions) must refresh this SHA to track new stable Rust releases
+
+      # Vendored OpenSSL (SQLCipher) is built with Perl. In Git Bash on Windows the first `perl`
+      # is Git's trimmed MSYS copy, which lacks modules OpenSSL's Configure needs. Use the
+      # Strawberry Perl that ships on the runner instead.
+      - name: Use Strawberry Perl for the OpenSSL build (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x "/c/Strawberry/perl/bin/perl.exe"
+          echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
+          echo 'C:\Strawberry\perl\bin' >> "$GITHUB_PATH"
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -232,6 +256,18 @@ jobs:
 
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable as of 2026-11-29; dtolnay/rust-toolchain has no version tags, so Dependabot/Renovate (configured for github-actions) must refresh this SHA to track new stable Rust releases
+
+      # Vendored OpenSSL (SQLCipher) is built with Perl. In Git Bash on Windows the first `perl`
+      # is Git's trimmed MSYS copy, which lacks modules OpenSSL's Configure needs. Use the
+      # Strawberry Perl that ships on the runner instead.
+      - name: Use Strawberry Perl for the OpenSSL build (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -x "/c/Strawberry/perl/bin/perl.exe"
+          echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
+          echo 'C:\Strawberry\perl\bin' >> "$GITHUB_PATH"
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

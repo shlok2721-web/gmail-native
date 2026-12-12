@@ -147,7 +147,7 @@ impl RichViews {
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for band in &shown.bands {
-                        let size = band.size_vec2() * scale;
+                        let size = band.resolution_vec2() * scale;
                         ui.image((band.id(), size));
                     }
                 });

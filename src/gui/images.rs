@@ -80,10 +80,7 @@ async fn fetch_remote_image(url: &str) -> Result<Vec<u8>, String> {
         .unwrap_or_else(|| "unknown host".to_owned());
     let mut response = client
         .get(url)
-        .header(
-            reqwest::header::ACCEPT,
-            "image/jpeg,image/png;q=0.9,*/*;q=0.1",
-        )
+        .header(reqwest::header::ACCEPT, "image/jpeg,image/png;q=0.9,*/*;q=0.1")
         .send()
         .await
         .map_err(|error| {
@@ -109,19 +106,10 @@ async fn fetch_remote_image(url: &str) -> Result<Vec<u8>, String> {
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .map(|value| {
-            value
-                .split(';')
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_ascii_lowercase()
-        });
+        .map(|value| value.split(';').next().unwrap_or_default().trim().to_ascii_lowercase());
     if let Some(mime) = mime.as_deref() {
         if mime == "image/svg+xml"
-            || (!mime.is_empty()
-                && !mime.starts_with("image/")
-                && mime != "application/octet-stream")
+            || (!mime.is_empty() && !mime.starts_with("image/") && mime != "application/octet-stream")
         {
             return Err(format!("{host} returned unsupported content type {mime}"));
         }
@@ -295,9 +283,8 @@ impl Avatars {
     /// Stores PNG bytes for `email` (replacing any earlier photo).
     pub fn set_png(&mut self, ctx: &Context, email: &str, png: &[u8]) {
         let key = email.to_ascii_lowercase();
-        let texture = decode(png).map(|pixels| {
-            ctx.load_texture(format!("avatar:{key}"), pixels, TextureOptions::LINEAR)
-        });
+        let texture = decode(png)
+            .map(|pixels| ctx.load_texture(format!("avatar:{key}"), pixels, TextureOptions::LINEAR));
         self.textures.insert(key, texture);
     }
 
