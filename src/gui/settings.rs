@@ -88,15 +88,13 @@ fn combo<T: Copy + PartialEq>(
             .find(|(_, v)| *v == current)
             .map(|(n, _)| n.as_str())
             .unwrap_or("");
-        ComboBox::from_id_salt(id)
-            .selected_text(shown)
-            .show_ui(ui, |ui| {
-                for (name, value) in choices {
-                    if ui.selectable_label(*value == current, name).clicked() && *value != current {
-                        picked = Some(*value);
-                    }
+        ComboBox::from_id_salt(id).selected_text(shown).show_ui(ui, |ui| {
+            for (name, value) in choices {
+                if ui.selectable_label(*value == current, name).clicked() && *value != current {
+                    picked = Some(*value);
                 }
-            });
+            }
+        });
     });
     if let Some(hint) = hint {
         ui.label(RichText::new(hint).small().weak());
@@ -161,69 +159,42 @@ impl SettingsWindow {
                     ui.selectable_value(&mut self.tab, Tab::Labels, "Labels");
                 });
                 ui.separator();
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| match self.tab {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    match self.tab {
                         Tab::General => self.general(ui, config),
                         Tab::Notifications => self.notifications(ui, config),
                         Tab::Labels => self.labels_tab(ui),
-                    });
+                    }
+                });
             });
         self.open = open;
     }
 
     fn general(&mut self, ui: &mut Ui, config: &Config) {
         ui.label(RichText::new("Appearance").strong());
-        let schemes: Vec<(String, ColorSchemePref)> = ColorSchemePref::ALL
-            .iter()
-            .map(|v| (v.label().to_owned(), *v))
-            .collect();
+        let schemes: Vec<(String, ColorSchemePref)> =
+            ColorSchemePref::ALL.iter().map(|v| (v.label().to_owned(), *v)).collect();
         if let Some(v) = combo(ui, "scheme", "Theme", None, &schemes, config.color_scheme) {
             self.out(SettingsOutput::ColorScheme(v));
         }
-        let densities: Vec<(String, Density)> = Density::ALL
-            .iter()
-            .map(|v| (v.label().to_owned(), *v))
-            .collect();
-        if let Some(v) = combo(
-            ui,
-            "density",
-            "List density",
-            None,
-            &densities,
-            config.density,
-        ) {
+        let densities: Vec<(String, Density)> =
+            Density::ALL.iter().map(|v| (v.label().to_owned(), *v)).collect();
+        if let Some(v) = combo(ui, "density", "List density", None, &densities, config.density) {
             self.out(SettingsOutput::Density(v));
         }
-        let panes: Vec<(String, ReadingPane)> = ReadingPane::ALL
-            .iter()
-            .map(|v| (v.label().to_owned(), *v))
-            .collect();
-        if let Some(v) = combo(
-            ui,
-            "pane",
-            "Reading pane",
-            None,
-            &panes,
-            config.reading_pane,
-        ) {
+        let panes: Vec<(String, ReadingPane)> =
+            ReadingPane::ALL.iter().map(|v| (v.label().to_owned(), *v)).collect();
+        if let Some(v) = combo(ui, "pane", "Reading pane", None, &panes, config.reading_pane) {
             self.out(SettingsOutput::ReadingPane(v));
         }
 
         ui.separator();
         ui.label(RichText::new("Inbox tabs").strong());
-        ui.label(
-            RichText::new("Primary, Promotions and Social are always shown.")
-                .small()
-                .weak(),
-        );
+        ui.label(RichText::new("Primary, Promotions and Social are always shown.").small().weak());
         for category in Category::OPTIONAL_TABS {
             let enabled = config.inbox.extra_tabs.contains(&category);
             if let Some(on) = switch(ui, category.title(), None, enabled) {
-                self.out(SettingsOutput::Tab {
-                    category,
-                    enabled: on,
-                });
+                self.out(SettingsOutput::Tab { category, enabled: on });
             }
         }
 
@@ -249,10 +220,8 @@ impl SettingsWindow {
             sizes.push(current);
             sizes.sort_unstable();
         }
-        let size_choices: Vec<(String, u32)> = sizes
-            .iter()
-            .map(|c| (format!("{c} conversations"), *c))
-            .collect();
+        let size_choices: Vec<(String, u32)> =
+            sizes.iter().map(|c| (format!("{c} conversations"), *c)).collect();
         if let Some(v) = combo(
             ui,
             "cache-size",
@@ -265,8 +234,7 @@ impl SettingsWindow {
         }
         ui.horizontal(|ui| {
             ui.label("Cache size limit (MB)");
-            let response =
-                ui.add(egui::DragValue::new(&mut self.db_limit).range(0..=MAX_DB_MB_LIMIT));
+            let response = ui.add(egui::DragValue::new(&mut self.db_limit).range(0..=MAX_DB_MB_LIMIT));
             if response.drag_stopped() || response.lost_focus() {
                 self.out(SettingsOutput::DbLimit(self.db_limit));
             }
@@ -361,32 +329,20 @@ impl SettingsWindow {
             settings.enabled = on;
             changed = true;
         }
-        let scopes: Vec<(String, NotifyScope)> = NotifyScope::ALL
-            .iter()
-            .map(|v| (v.label().to_owned(), *v))
-            .collect();
+        let scopes: Vec<(String, NotifyScope)> =
+            NotifyScope::ALL.iter().map(|v| (v.label().to_owned(), *v)).collect();
         if let Some(v) = combo(ui, "scope", "Which mail", None, &scopes, settings.scope) {
             settings.scope = v;
             changed = true;
         }
-        let contents: Vec<(String, NotifyContent)> = NotifyContent::ALL
-            .iter()
-            .map(|v| (v.label().to_owned(), *v))
-            .collect();
-        if let Some(v) = combo(
-            ui,
-            "content",
-            "What to show",
-            None,
-            &contents,
-            settings.content,
-        ) {
+        let contents: Vec<(String, NotifyContent)> =
+            NotifyContent::ALL.iter().map(|v| (v.label().to_owned(), *v)).collect();
+        if let Some(v) = combo(ui, "content", "What to show", None, &contents, settings.content) {
             settings.content = v;
             changed = true;
         }
         ui.label("Never notify for these senders");
-        let response =
-            ui.add(egui::TextEdit::singleline(&mut self.blacklist).desired_width(f32::INFINITY));
+        let response = ui.add(egui::TextEdit::singleline(&mut self.blacklist).desired_width(f32::INFINITY));
         if response.lost_focus() {
             let entries = crate::models::notify::parse_blacklist(&self.blacklist);
             self.blacklist = entries.join(", ");
@@ -426,8 +382,7 @@ impl SettingsWindow {
     fn labels_tab(&mut self, ui: &mut Ui) {
         ui.label(RichText::new("New label").strong());
         ui.horizontal(|ui| {
-            let response =
-                ui.add(egui::TextEdit::singleline(&mut self.new_label).hint_text("Label name"));
+            let response = ui.add(egui::TextEdit::singleline(&mut self.new_label).hint_text("Label name"));
             if response.changed() {
                 self.label_error = None;
             }
@@ -452,15 +407,11 @@ impl SettingsWindow {
         }
         for label in self.labels.clone() {
             ui.horizontal(|ui| {
-                let editing = self
-                    .renaming
-                    .as_ref()
-                    .is_some_and(|(id, _)| *id == label.id);
+                let editing = self.renaming.as_ref().is_some_and(|(id, _)| *id == label.id);
                 if editing {
                     let mut done = None;
                     if let Some((_, text)) = &mut self.renaming {
-                        let response =
-                            ui.add(egui::TextEdit::singleline(text).desired_width(200.0));
+                        let response = ui.add(egui::TextEdit::singleline(text).desired_width(200.0));
                         if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                             done = Some(true);
                         }

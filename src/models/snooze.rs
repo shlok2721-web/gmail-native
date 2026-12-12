@@ -43,10 +43,7 @@ pub fn presets(now: &ZonedDateTime) -> Vec<(&'static str, ZonedDateTime)> {
     if now.hour() < 15 {
         push("Later today", local_at(today, 18));
     }
-    push(
-        "Tomorrow",
-        today.tomorrow().ok().and_then(|d| local_at(d, 8)),
-    );
+    push("Tomorrow", today.tomorrow().ok().and_then(|d| local_at(d, 8)));
     if weekday <= 5 {
         let saturday = today + (6 - weekday).days();
         push("This weekend", local_at(saturday, 8));

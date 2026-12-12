@@ -19,8 +19,8 @@ egui_phosphor::subset! {
     }
 }
 
-pub use ph::fill::STAR as STAR_FILLED;
 pub use ph::regular::*;
+pub use ph::fill::STAR as STAR_FILLED;
 
 /// Registers the icon fonts.
 pub fn install(fonts: &mut FontDefinitions) {

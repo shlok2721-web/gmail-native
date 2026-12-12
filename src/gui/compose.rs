@@ -604,10 +604,7 @@ impl Composer {
             .min_size([320.0, 300.0])
             .collapsible(true)
             .resizable(true)
-            .anchor(
-                Align2::CENTER_CENTER,
-                [self.id as f32 * 14.0 % 70.0, self.id as f32 * 14.0 % 70.0],
-            )
+            .anchor(Align2::CENTER_CENTER, [self.id as f32 * 14.0 % 70.0, self.id as f32 * 14.0 % 70.0])
             .show(ctx, |ui| {
                 ui.add_enabled_ui(enabled, |ui| self.contents(ui));
             });
@@ -621,9 +618,7 @@ impl Composer {
         // Toolbar.
         ui.horizontal(|ui| {
             let send = egui::Button::new(
-                RichText::new(format!("{}  Send", icons::PAPER_PLANE_TILT))
-                    .strong()
-                    .color(egui::Color32::WHITE),
+                RichText::new(format!("{}  Send", icons::PAPER_PLANE_TILT)).strong().color(egui::Color32::WHITE),
             )
             .fill(theme::ACCENT);
             if ui.add(send).on_hover_text("Send (Ctrl+Enter)").clicked() {
@@ -659,11 +654,9 @@ impl Composer {
 
         if self.lossy_html {
             ui.label(
-                RichText::new(
-                    "This draft has rich formatting. Editing it here saves it as plain text.",
-                )
-                .small()
-                .color(ui.visuals().warn_fg_color),
+                RichText::new("This draft has rich formatting. Editing it here saves it as plain text.")
+                    .small()
+                    .color(ui.visuals().warn_fg_color),
             );
         }
         if self.rich_html.is_some() {
@@ -691,10 +684,7 @@ impl Composer {
                     .width(320.0)
                     .show_ui(ui, |ui| {
                         for (index, identity) in self.identities.iter().enumerate() {
-                            if ui
-                                .selectable_label(index == self.from_index, identity.label())
-                                .clicked()
-                            {
+                            if ui.selectable_label(index == self.from_index, identity.label()).clicked() {
                                 picked = Some(index);
                             }
                         }
@@ -727,10 +717,7 @@ impl Composer {
             }
         }
         ui.horizontal(|ui| {
-            ui.add_sized(
-                [52.0, 20.0],
-                egui::Label::new(RichText::new("Subject").weak()),
-            );
+            ui.add_sized([52.0, 20.0], egui::Label::new(RichText::new("Subject").weak()));
             let subject = ui.add(
                 egui::TextEdit::singleline(&mut self.subject)
                     .desired_width(f32::INFINITY)
@@ -775,19 +762,17 @@ impl Composer {
 
         // Body.
         let editable = self.rich_html.is_none();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let body = ui.add_enabled(
-                    editable,
-                    egui::TextEdit::multiline(&mut self.body)
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(14)
-                        .lock_focus(true)
-                        .frame(egui::Frame::NONE),
-                );
-                changed |= body.changed();
-            });
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let body = ui.add_enabled(
+                editable,
+                egui::TextEdit::multiline(&mut self.body)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(14)
+                    .lock_focus(true)
+                    .frame(egui::Frame::NONE),
+            );
+            changed |= body.changed();
+        });
         if changed {
             self.edited();
         }
@@ -830,10 +815,7 @@ impl Composer {
                     if ui.button("Discard").clicked() {
                         choice = Some("discard");
                     }
-                    if ui
-                        .add(egui::Button::new("Keep draft").fill(theme::ACCENT))
-                        .clicked()
-                    {
+                    if ui.add(egui::Button::new("Keep draft").fill(theme::ACCENT)).clicked() {
                         choice = Some("keep");
                     }
                 }
@@ -841,10 +823,7 @@ impl Composer {
                     if ui.button("Cancel").clicked() {
                         choice = Some("cancel");
                     }
-                    if ui
-                        .add(egui::Button::new("Discard").fill(theme::ACCENT))
-                        .clicked()
-                    {
+                    if ui.add(egui::Button::new("Discard").fill(theme::ACCENT)).clicked() {
                         choice = Some("discard");
                     }
                 }
