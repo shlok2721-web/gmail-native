@@ -410,9 +410,7 @@ pub enum WindowInput {
     Toast(String),
 }
 
-
 impl Window {
-
     fn is_inbox_view(&self) -> bool {
         self.query.is_none() && self.mailbox == Mailbox::System(SystemLabel::Inbox)
     }
@@ -445,7 +443,9 @@ impl Window {
             until: Instant::now() + Duration::from_secs(seconds.max(1)),
             action,
         });
-        self.tx.ctx().request_repaint_after(Duration::from_secs(seconds.max(1)));
+        self.tx
+            .ctx()
+            .request_repaint_after(Duration::from_secs(seconds.max(1)));
     }
 
     fn input(sender: &Tx) -> Tx {
@@ -552,13 +552,7 @@ impl Window {
     }
 
     /// Asks where to save (native file dialog; portal-aware on Linux), then downloads and writes.
-    fn save_attachment(
-        &self,
-        message_id: String,
-        index: usize,
-        filename: &str,
-        sender: &Tx,
-    ) {
+    fn save_attachment(&self, message_id: String, index: usize, filename: &str, sender: &Tx) {
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -1013,12 +1007,7 @@ impl Window {
     }
 
     /// Reply, reply-all or forward a message of the open conversation.
-    fn compose_from_message(
-        &mut self,
-        message_id: &str,
-        action: ComposeAction,
-        sender: &Tx,
-    ) {
+    fn compose_from_message(&mut self, message_id: &str, action: ComposeAction, sender: &Tx) {
         let Some(conversation) = &self.shown else {
             return;
         };
@@ -1247,13 +1236,7 @@ impl Window {
         self.overlay = Overlay::Unsure(job_id);
     }
 
-    fn perform(
-        &mut self,
-        ids: Vec<ThreadId>,
-        action: ThreadAction,
-        mode: Mode,
-        sender: &Tx,
-    ) {
+    fn perform(&mut self, ids: Vec<ThreadId>, action: ThreadAction, mode: Mode, sender: &Tx) {
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -1456,12 +1439,7 @@ impl Window {
     /// Snoozes by archiving now and recording the wake-up time locally (see `models::snooze`).
     /// The local record is written *before* the server call, so a snoozed conversation can
     /// never be archived without a schedule.
-    fn snooze_threads(
-        &mut self,
-        ids: Vec<ThreadId>,
-        until: Timestamp,
-        sender: &Tx,
-    ) {
+    fn snooze_threads(&mut self, ids: Vec<ThreadId>, until: Timestamp, sender: &Tx) {
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -1496,7 +1474,10 @@ impl Window {
         self.push_toast(
             &text,
             6,
-            Some(("Undo".to_owned(), WindowInput::UndoSnooze { ids: ids.clone() })),
+            Some((
+                "Undo".to_owned(),
+                WindowInput::UndoSnooze { ids: ids.clone() },
+            )),
         );
         self.last_undo = Some(UndoKind::Snooze(ids.clone()));
 
@@ -1673,14 +1654,16 @@ impl Window {
             }
             Command::Snooze => {
                 if on_conversation {
-                    self.tx.emit(WindowInput::OpenSnooze(OverlayTarget::Conversation));
+                    self.tx
+                        .emit(WindowInput::OpenSnooze(OverlayTarget::Conversation));
                 } else if list_visible {
                     self.inbox.emit(InboxInput::Command(InboxCommand::Snooze));
                 }
             }
             Command::Label => {
                 if on_conversation {
-                    self.tx.emit(WindowInput::OpenLabels(OverlayTarget::Conversation));
+                    self.tx
+                        .emit(WindowInput::OpenLabels(OverlayTarget::Conversation));
                 } else if list_visible {
                     self.inbox.emit(InboxInput::Command(InboxCommand::Label));
                 }
@@ -2148,8 +2131,7 @@ impl Window {
                 self.inbox.emit(InboxInput::SetLabels(self.labels.clone()));
                 self.conversation
                     .emit(ConversationInput::SetLabels(self.labels.clone()));
-                self.settings
-                    .set_labels(self.labels.clone());
+                self.settings.set_labels(self.labels.clone());
                 self.sidebar.emit(SidebarInput::SetLabels(snapshot));
             }
             WindowInput::LabelsFailed(message) => {
@@ -2309,7 +2291,7 @@ impl Window {
                     self.learn(&people);
 
                     self.open_labels = conversation.label_ids.clone();
-                    
+
                     self.shown = Some(conversation.clone());
                     self.conversation
                         .emit(ConversationInput::Show { conversation, me });
@@ -2646,7 +2628,9 @@ impl Window {
             WindowInput::OpenShortcuts => self.show_shortcuts = true,
             WindowInput::Quit => {
                 self.quitting = true;
-                self.tx.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                self.tx
+                    .ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Close);
             }
             WindowInput::Present => self.present_window(),
             WindowInput::Settings(output) => match output {
@@ -2689,7 +2673,9 @@ impl Window {
                     // older conversations are dropped now.
                     if let Some(session) = self.session.clone() {
                         let limit_mb = self.config.sync.clamped_max_db_mb();
-                        crate::platform::spawn(async move { session.db.apply_limit_mb(limit_mb).await });
+                        crate::platform::spawn(
+                            async move { session.db.apply_limit_mb(limit_mb).await },
+                        );
                     }
                 }
                 SettingsOutput::ProfilePhotos(on) => {
@@ -2906,8 +2892,7 @@ impl Window {
                     .labels
                     .iter()
                     .map(|label| {
-                        let state =
-                            check_state(sets.iter().map(|v| v.as_slice()), &label.id);
+                        let state = check_state(sets.iter().map(|v| v.as_slice()), &label.id);
                         (label.clone(), state)
                     })
                     .collect();
@@ -2938,7 +2923,6 @@ impl Window {
             WindowInput::Toast(text) => self.toast(&text),
         }
     }
-
 }
 
 fn save_contacts(snapshot: Contacts) {
@@ -2975,7 +2959,9 @@ impl Window {
 
         let mut conversation = ConversationView::new(tx.clone());
         conversation.emit(ConversationInput::Clear);
-        conversation.emit(ConversationInput::SetBackVisible(!config.reading_pane.is_split()));
+        conversation.emit(ConversationInput::SetBackVisible(
+            !config.reading_pane.is_split(),
+        ));
         crate::services::avatar::set_online_lookup(config.sender_photos);
         theme::apply_color_scheme(ctx, config.color_scheme);
 
@@ -3077,9 +3063,11 @@ impl Window {
             self.mail_ui(ui);
         } else {
             let frame = theme::panel_frame(ui.style(), egui::Margin::same(theme::PANEL_MARGIN));
-            egui::CentralPanel::default_margins().frame(frame).show(ui, |ui| {
-                self.signin.ui(ui);
-            });
+            egui::CentralPanel::default_margins()
+                .frame(frame)
+                .show(ui, |ui| {
+                    self.signin.ui(ui);
+                });
         }
         for slot in &mut self.composers {
             slot.composer.ui(&ctx);
@@ -3097,17 +3085,15 @@ impl Window {
     fn mail_ui(&mut self, ui: &mut egui::Ui) {
         let sidebar_visible = self.config.sidebar_visible;
         let style = ui.style().clone();
-        let header_frame = theme::panel_frame(
-            &style,
-            egui::Margin::symmetric(theme::PANEL_MARGIN, 10),
-        )
-        .stroke(egui::Stroke::new(
-            1.0,
-            style.visuals.widgets.noninteractive.bg_stroke.color,
-        ));
-        egui::Panel::top("header").frame(header_frame).show(ui, |ui| {
-            self.header.ui(ui, sidebar_visible, &self.avatars);
-        });
+        let header_frame =
+            theme::panel_frame(&style, egui::Margin::symmetric(theme::PANEL_MARGIN, 10)).stroke(
+                egui::Stroke::new(1.0, style.visuals.widgets.noninteractive.bg_stroke.color),
+            );
+        egui::Panel::top("header")
+            .frame(header_frame)
+            .show(ui, |ui| {
+                self.header.ui(ui, sidebar_visible, &self.avatars);
+            });
         if sidebar_visible {
             let sidebar_frame = theme::panel_frame(
                 &style,
@@ -3251,7 +3237,9 @@ impl Window {
                                 ids: ids.clone(),
                                 edit,
                             },
-                            OverlayTarget::Conversation => WindowInput::ConversationEditLabels(edit),
+                            OverlayTarget::Conversation => {
+                                WindowInput::ConversationEditLabels(edit)
+                            }
                         });
                     }
                     Overlay::None
@@ -3271,7 +3259,11 @@ impl Window {
                 let mut choice = None;
                 egui::Modal::new(egui::Id::unique("unsure-send")).show(ctx, |ui| {
                     ui.set_width(340.0);
-                    ui.label(egui::RichText::new("Not sure whether your message was sent").strong().size(16.0));
+                    ui.label(
+                        egui::RichText::new("Not sure whether your message was sent")
+                            .strong()
+                            .size(16.0),
+                    );
                     ui.label(
                         "The connection dropped while sending. Check your Sent folder before \
                          sending again, or the message may be delivered twice.",
@@ -3291,7 +3283,8 @@ impl Window {
                 });
                 match choice {
                     Some(1) => {
-                        self.tx.emit(WindowInput::GoTo(Mailbox::System(SystemLabel::Sent)));
+                        self.tx
+                            .emit(WindowInput::GoTo(Mailbox::System(SystemLabel::Sent)));
                         Overlay::None
                     }
                     Some(2) => {
@@ -3345,9 +3338,8 @@ impl Window {
     pub fn load_demo(&mut self) {
         use crate::models::label::{Label, LabelKind};
         let now = Timestamp::now();
-        let ago = |minutes: i64| {
-            Timestamp::from_second(now.as_second() - minutes * 60).unwrap_or(now)
-        };
+        let ago =
+            |minutes: i64| Timestamp::from_second(now.as_second() - minutes * 60).unwrap_or(now);
         let threads: Vec<ThreadSummary> = [
             ("Ada Lovelace", "ada@example.org", "Notes on the Analytical Engine", "Thank you for sending the diagrams. I have a few questions about the loop on page three…", 6, true, true, false),
             ("GitHub", "noreply@github.com", "[gmail-native] Pull request #42 merged", "Your pull request was merged into main. Nice work!", 95, true, false, false),
@@ -3399,29 +3391,38 @@ impl Window {
 <ul><li>First point</li><li>Second point</li></ul>
 <blockquote>Quoted reply text goes here.</blockquote>
 <p><a href="https://example.org/go" style="background:#c5221f;color:#fff;padding:8px 14px">Open the app</a></p></div>"#;
-        let message = |id: &str, from: &str, email: &str, minutes: i64, html: Option<&str>, text: &str| MessageMeta {
-            id: id.to_owned(),
-            from: Some(Address { name: Some(from.to_owned()), email: email.to_owned() }),
-            to: vec![Address { name: None, email: "demo@example.com".to_owned() }],
-            cc: Vec::new(),
-            reply_to: Vec::new(),
-            subject: "Notes on the Analytical Engine".to_owned(),
-            message_id: None,
-            references: Vec::new(),
-            sent_at: ago(minutes),
-            snippet: text.chars().take(80).collect(),
-            unread: false,
-            starred: false,
-            is_draft: false,
-            size_estimate: 1000,
-            body: Some(MessageBody {
-                text: text.to_owned(),
-                html: html.map(str::to_owned),
-                inline_images: Vec::new(),
-                attachments: Vec::new(),
-                truncated: false,
-            }),
-        };
+        let message =
+            |id: &str, from: &str, email: &str, minutes: i64, html: Option<&str>, text: &str| {
+                MessageMeta {
+                    id: id.to_owned(),
+                    from: Some(Address {
+                        name: Some(from.to_owned()),
+                        email: email.to_owned(),
+                    }),
+                    to: vec![Address {
+                        name: None,
+                        email: "demo@example.com".to_owned(),
+                    }],
+                    cc: Vec::new(),
+                    reply_to: Vec::new(),
+                    subject: "Notes on the Analytical Engine".to_owned(),
+                    message_id: None,
+                    references: Vec::new(),
+                    sent_at: ago(minutes),
+                    snippet: text.chars().take(80).collect(),
+                    unread: false,
+                    starred: false,
+                    is_draft: false,
+                    size_estimate: 1000,
+                    body: Some(MessageBody {
+                        text: text.to_owned(),
+                        html: html.map(str::to_owned),
+                        inline_images: Vec::new(),
+                        attachments: Vec::new(),
+                        truncated: false,
+                    }),
+                }
+            };
         let conversation = Conversation {
             id: ThreadId::new("demo0".to_owned()),
             subject: "Notes on the Analytical Engine".to_owned(),
@@ -3436,7 +3437,8 @@ impl Window {
         }
         if std::env::var("GMAIL_DEMO_PANE").as_deref() == Ok("right") {
             self.config.reading_pane = ReadingPane::Right;
-            self.conversation.emit(ConversationInput::SetBackVisible(false));
+            self.conversation
+                .emit(ConversationInput::SetBackVisible(false));
         }
         self.open_thread = Some(ThreadId::new("demo0".to_owned()));
         self.shown = Some(conversation.clone());
