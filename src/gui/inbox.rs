@@ -2,13 +2,15 @@
 
 use std::collections::HashSet;
 
-use egui::{Align, CursorIcon, Layout, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Align, Color32, CursorIcon, FontId, Layout, RichText, Sense, Stroke, Ui, Vec2};
 use jiff::ZonedDateTime;
 
 use crate::config::Density;
 use crate::models::action::ThreadAction;
 use crate::models::label::{Category, Label, LabelEdit};
-use crate::models::thread::{loaded_label, merge_refreshed, ThreadId, ThreadPage, ThreadSummary};
+use crate::models::thread::{
+    loaded_label, merge_refreshed, ThreadId, ThreadPage, ThreadSummary,
+};
 
 use super::app::{OverlayTarget, WindowInput};
 use super::icons;
@@ -144,11 +146,7 @@ impl Inbox {
             .collect();
         self.cursor = cursor_id
             .and_then(|id| self.rows.iter().position(|r| r.thread.id == id))
-            .or(if self.rows.is_empty() {
-                None
-            } else {
-                self.cursor.map(|c| c.min(self.rows.len() - 1))
-            });
+            .or(if self.rows.is_empty() { None } else { self.cursor.map(|c| c.min(self.rows.len() - 1)) });
     }
 
     fn cursor_id(&self) -> Option<ThreadId> {
@@ -447,12 +445,7 @@ impl Inbox {
             if selected > 0 {
                 ui.label(format!("{selected} selected"));
                 let ids = self.selected_ids();
-                let bulk = |ui: &mut Ui,
-                            icon: &str,
-                            tip: &str,
-                            action: ThreadAction,
-                            tx: &Tx,
-                            ids: &Vec<ThreadId>| {
+                let bulk = |ui: &mut Ui, icon: &str, tip: &str, action: ThreadAction, tx: &Tx, ids: &Vec<ThreadId>| {
                     if icon_button(ui, icon, tip).clicked() {
                         tx.emit(WindowInput::Action {
                             ids: ids.clone(),
@@ -460,46 +453,11 @@ impl Inbox {
                         });
                     }
                 };
-                bulk(
-                    ui,
-                    icons::ARCHIVE,
-                    "Archive",
-                    ThreadAction::Archive,
-                    &self.tx,
-                    &ids,
-                );
-                bulk(
-                    ui,
-                    icons::TRASH,
-                    "Move to Trash",
-                    ThreadAction::Trash,
-                    &self.tx,
-                    &ids,
-                );
-                bulk(
-                    ui,
-                    icons::WARNING_OCTAGON,
-                    "Report spam",
-                    ThreadAction::ReportSpam,
-                    &self.tx,
-                    &ids,
-                );
-                bulk(
-                    ui,
-                    icons::ENVELOPE_SIMPLE_OPEN,
-                    "Mark as read",
-                    ThreadAction::MarkRead,
-                    &self.tx,
-                    &ids,
-                );
-                bulk(
-                    ui,
-                    icons::ENVELOPE_SIMPLE,
-                    "Mark as unread",
-                    ThreadAction::MarkUnread,
-                    &self.tx,
-                    &ids,
-                );
+                bulk(ui, icons::ARCHIVE, "Archive", ThreadAction::Archive, &self.tx, &ids);
+                bulk(ui, icons::TRASH, "Move to Trash", ThreadAction::Trash, &self.tx, &ids);
+                bulk(ui, icons::WARNING_OCTAGON, "Report spam", ThreadAction::ReportSpam, &self.tx, &ids);
+                bulk(ui, icons::ENVELOPE_SIMPLE_OPEN, "Mark as read", ThreadAction::MarkRead, &self.tx, &ids);
+                bulk(ui, icons::ENVELOPE_SIMPLE, "Mark as unread", ThreadAction::MarkUnread, &self.tx, &ids);
                 if icon_button(ui, icons::CLOCK, "Snooze").clicked() {
                     self.out(WindowInput::OpenSnooze(OverlayTarget::Threads(ids.clone())));
                 }
@@ -518,44 +476,110 @@ impl Inbox {
         });
     }
 
+    /// The category tabs: large, centred, with a soft Gmail-red glow around the active one
+    /// (a fainter one while hovered). Drawn by hand so the row can be centred exactly.
     fn tabs(&mut self, ui: &mut Ui) {
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 28.0;
-            for category in self.categories.clone() {
-                let active = category == self.active_category;
-                let text = RichText::new(format!(
-                    "{}  {}",
-                    icons::for_category(category),
-                    category.title()
-                ))
-                .size(15.0);
-                let text = if active {
-                    text.strong().color(theme::ACCENT)
-                } else {
-                    text
-                };
-                let response = widgets::flat_until_hovered(ui, |ui| {
-                    ui.add(egui::Button::new(text).frame(true))
-                })
+        const GAP: f32 = 22.0;
+        const PAD: Vec2 = Vec2::new(24.0, 11.0);
+        const ICON_GAP: f32 = 9.0;
+        const GLOW_LAYERS: u8 = 7;
+        const GLOW_MARGIN: f32 = 12.0;
+
+        let categories = self.categories.clone();
+        let accent = theme::accent();
+        let glow = theme::glow();
+        let text_color = ui.visuals().text_color();
+
+        // Lay out every tab first so the whole row can be centred.
+        let mut tabs = Vec::with_capacity(categories.len());
+        for category in &categories {
+            let active = *category == self.active_category;
+            let icon_color = icons::category_color(*category);
+            let title_font = if active {
+                FontId::new(18.0, theme::bold_family())
+            } else {
+                FontId::proportional(18.0)
+            };
+            let title_color = if active { accent } else { text_color };
+            let icon = ui.painter().layout_no_wrap(
+                icons::for_category(*category).to_owned(),
+                FontId::proportional(22.0),
+                icon_color,
+            );
+            let title = ui.painter().layout_no_wrap(
+                category.title().to_owned(),
+                title_font,
+                title_color,
+            );
+            let size = Vec2::new(
+                icon.size().x + ICON_GAP + title.size().x + PAD.x * 2.0,
+                icon.size().y.max(title.size().y) + PAD.y * 2.0,
+            );
+            tabs.push((*category, active, icon, title, size));
+        }
+        let count = tabs.len() as f32;
+        let total_width = tabs.iter().map(|t| t.4.x).sum::<f32>()
+            + GAP * (count - 1.0).max(0.0);
+        let row_height = tabs.iter().map(|t| t.4.y).fold(0.0, f32::max);
+
+        ui.add_space(GLOW_MARGIN - 4.0);
+        let (row, _) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), row_height),
+            Sense::hover(),
+        );
+        let mut x = row.center().x - total_width / 2.0;
+        // Never start left of the row when the window is narrower than the tabs.
+        x = x.max(row.left());
+
+        for (index, (category, active, icon, title, size)) in tabs.into_iter().enumerate() {
+            let rect = egui::Rect::from_min_size(
+                egui::pos2(x, row.center().y - size.y / 2.0),
+                size,
+            );
+            x += size.x + GAP;
+            let response = ui
+                .interact(rect, ui.id().with(("category-tab", index)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
-                if active {
-                    let r = response.rect;
-                    ui.painter().line_segment(
-                        [
-                            r.left_bottom() + Vec2::new(0.0, 6.0),
-                            r.right_bottom() + Vec2::new(0.0, 6.0),
-                        ],
-                        Stroke::new(2.5, theme::ACCENT),
+            let hover = ui
+                .ctx()
+                .animate_bool(response.id.with("hover"), response.hovered());
+            let strength = if active { 1.0 } else { hover * 0.55 };
+            let radius = 16.0;
+            if strength > 0.0 {
+                let painter = ui.painter();
+                for layer in (1..=GLOW_LAYERS).rev() {
+                    let grow = f32::from(layer) * 1.8;
+                    painter.rect_filled(
+                        rect.expand(grow),
+                        radius + grow,
+                        glow.gamma_multiply(0.055 * strength),
                     );
                 }
-                if response.clicked() && !active {
-                    self.active_category = category;
-                    self.out(WindowInput::CategorySelected(category));
-                }
+                painter.rect_filled(rect, radius, glow.gamma_multiply(0.14 * strength));
+                painter.rect_stroke(
+                    rect,
+                    radius,
+                    Stroke::new(1.2, glow.gamma_multiply(0.55 * strength)),
+                    egui::StrokeKind::Inside,
+                );
             }
-        });
-        ui.add_space(8.0);
+            let painter = ui.painter();
+            let icon_pos = egui::pos2(
+                rect.left() + PAD.x,
+                rect.center().y - icon.size().y / 2.0,
+            );
+            let title_pos = egui::pos2(
+                icon_pos.x + icon.size().x + ICON_GAP,
+                rect.center().y - title.size().y / 2.0,
+            );
+            painter.galley(icon_pos, icon, Color32::PLACEHOLDER);
+            painter.galley(title_pos, title, Color32::PLACEHOLDER);
+            if response.clicked() && !active {
+                self.active_category = category;
+                self.out(WindowInput::CategorySelected(category));
+            }
+        }
+        ui.add_space(GLOW_MARGIN);
     }
 
     fn list(&mut self, ui: &mut Ui, avatars: &Avatars, density: Density) {
@@ -626,7 +650,11 @@ impl Inbox {
 
         // Infinite scroll: ask for more when the end is within sight.
         let rows_left = total.saturating_sub(visible_end) as f32;
-        if self.has_more && !self.loading_more && !self.asked_more && rows_left < LOOKAHEAD_ROWS {
+        if self.has_more
+            && !self.loading_more
+            && !self.asked_more
+            && rows_left < LOOKAHEAD_ROWS
+        {
             self.loading_more = true;
             self.asked_more = true;
             self.out(WindowInput::LoadMore);
@@ -671,7 +699,7 @@ fn draw_row(
         .animate_bool(response.id.with("row-hover"), hovered || is_cursor);
     if row.selected {
         ui.painter()
-            .rect_filled(rect.shrink(1.5), 8.0, theme::ACCENT.gamma_multiply(0.16));
+            .rect_filled(rect.shrink(1.5), 8.0, theme::accent().gamma_multiply(0.16));
     } else if hover_t > 0.0 {
         let bg = visuals.widgets.hovered.bg_fill.gamma_multiply(hover_t);
         ui.painter().rect_filled(rect.shrink(1.5), 8.0, bg);
@@ -690,7 +718,7 @@ fn draw_row(
         ui.painter().circle_filled(
             egui::pos2(rect.left() + 7.0, rect.center().y),
             3.0,
-            theme::UNREAD_DOT,
+            theme::unread_dot(),
         );
     }
 
@@ -742,17 +770,9 @@ fn draw_row(
     let mut line = egui::text::LayoutJob::default();
     let strong = visuals.strong_text_color();
     let weak = visuals.weak_text_color();
-    let subject_color = if thread.unread {
-        strong
-    } else {
-        visuals.text_color()
-    };
+    let subject_color = if thread.unread { strong } else { visuals.text_color() };
     line.append(
-        if thread.subject.is_empty() {
-            "(no subject)"
-        } else {
-            &thread.subject
-        },
+        if thread.subject.is_empty() { "(no subject)" } else { &thread.subject },
         0.0,
         egui::TextFormat {
             color: subject_color,
@@ -780,22 +800,10 @@ fn draw_row(
 
     ui2.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if hovered {
-            let read_tip = if thread.unread {
-                "Mark as read"
-            } else {
-                "Mark as unread"
-            };
-            let read_icon = if thread.unread {
-                icons::ENVELOPE_SIMPLE_OPEN
-            } else {
-                icons::ENVELOPE_SIMPLE
-            };
+            let read_tip = if thread.unread { "Mark as read" } else { "Mark as unread" };
+            let read_icon = if thread.unread { icons::ENVELOPE_SIMPLE_OPEN } else { icons::ENVELOPE_SIMPLE };
             if icon_button(ui, read_icon, read_tip).clicked() {
-                outcome.action = Some(if thread.unread {
-                    ThreadAction::MarkRead
-                } else {
-                    ThreadAction::MarkUnread
-                });
+                outcome.action = Some(if thread.unread { ThreadAction::MarkRead } else { ThreadAction::MarkUnread });
             }
             if icon_button(ui, icons::CLOCK, "Snooze").clicked() {
                 outcome.snooze = true;

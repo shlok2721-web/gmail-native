@@ -286,7 +286,7 @@ impl ConversationView {
                                 }
                             }
                         } else {
-                            ui.label(RichText::new("Draft").color(theme::ACCENT).small());
+                            ui.label(RichText::new("Draft").color(theme::accent()).small());
                         }
                         let date = message
                             .sent_at
@@ -349,7 +349,8 @@ impl ConversationView {
             if doc.has_remote_images && !images.message_allowed(&message.id) {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Remote images are blocked to protect your privacy.").small(),
+                        RichText::new("Remote images are blocked to protect your privacy.")
+                            .small(),
                     );
                     if ui.small_button("Load images").clicked() {
                         images.allow_message(&message.id);

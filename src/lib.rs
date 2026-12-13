@@ -9,8 +9,8 @@
 pub mod config;
 pub mod db;
 pub mod errors;
-pub mod gmail;
 pub mod gui;
+pub mod gmail;
 pub mod ipc;
 pub mod mail;
 pub mod models;

@@ -163,12 +163,6 @@ impl QuotaLimiter {
     }
 }
 
-impl Default for QuotaLimiter {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,9 +8,48 @@ use egui::{
 
 use crate::config::ColorSchemePref;
 
-pub const ACCENT: Color32 = Color32::from_rgb(0xc5, 0x22, 0x1f);
-pub const UNREAD_DOT: Color32 = Color32::from_rgb(0x1a, 0x73, 0xe8);
-pub const STAR_COLOR: Color32 = Color32::from_rgb(0xf4, 0xb4, 0x00);
+use super::palette;
+
+// Colours come from `ui-colors.toml` (see `palette`), one set per theme. These accessors
+// return the colour of the theme currently showing.
+pub fn accent() -> Color32 {
+    palette::active().accent.color()
+}
+
+/// Halo around the inbox category tabs.
+pub fn glow() -> Color32 {
+    palette::active().glow.color()
+}
+
+pub fn unread_dot() -> Color32 {
+    palette::active().unread_dot.color()
+}
+
+pub fn star_color() -> Color32 {
+    palette::active().star.color()
+}
+
+/// Call once per frame, before drawing: records the active theme and picks up edits to
+/// `ui-colors.toml` made while the app is running.
+pub fn begin_frame(ctx: &Context, dark: bool) {
+    palette::set_dark(dark);
+    if palette::reload_if_changed() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let colors = palette::palette_for(matches!(theme, egui::Theme::Dark));
+            ctx.style_mut_of(theme, |style| apply_palette(style, &colors));
+        }
+        ctx.request_repaint();
+    }
+    // The file is polled, so keep a slow tick going even when the window is idle.
+    ctx.request_repaint_after(std::time::Duration::from_secs(2));
+}
+
+fn apply_palette(style: &mut egui::Style, colors: &palette::Palette) {
+    style.visuals.panel_fill = colors.panel.color();
+    style.visuals.window_fill = colors.window.color();
+    style.visuals.hyperlink_color = colors.link.color();
+    style.visuals.selection.bg_fill = colors.accent.color().gamma_multiply(0.55);
+}
 
 /// Horizontal breathing room used consistently around the header, sidebar and the main
 /// content panel, so none of them feels glued to the window edge.
@@ -157,6 +196,7 @@ fn find_unix_fonts(names: &[&str]) -> Vec<std::path::PathBuf> {
 }
 
 pub fn install(ctx: &Context) {
+    palette::init();
     let mut fonts = FontDefinitions::default();
     super::icons::install(&mut fonts);
     add_system_fallbacks(&mut fonts);
@@ -193,9 +233,8 @@ pub fn install(ctx: &Context) {
             ] {
                 widget.corner_radius = 8.0.into();
             }
-            style.visuals.selection.bg_fill = ACCENT.gamma_multiply(0.55);
             style.visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-            style.visuals.hyperlink_color = Color32::from_rgb(0x1a, 0x73, 0xe8);
+            apply_palette(style, &palette::palette_for(matches!(theme, egui::Theme::Dark)));
             // Smooth, quick transitions so hover/selection states fade instead of snapping,
             // which is a big part of what makes an immediate-mode UI feel "native".
             style.animation_time = 0.12;
@@ -207,9 +246,7 @@ pub fn install(ctx: &Context) {
 /// but with generous margins instead of egui's default 8px so content never touches the
 /// window edge.
 pub fn panel_frame(style: &egui::Style, margin: egui::Margin) -> egui::Frame {
-    egui::Frame::new()
-        .inner_margin(margin)
-        .fill(style.visuals.panel_fill)
+    egui::Frame::new().inner_margin(margin).fill(style.visuals.panel_fill)
 }
 
 /// Appends a few widely installed OS fonts after egui's own, only if they exist, so
