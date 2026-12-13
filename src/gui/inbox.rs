@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use egui::{Align, Color32, CursorIcon, FontId, Layout, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Align, Color32, CursorIcon, FontId, Layout, RichText, Sense, Ui, Vec2};
 use jiff::ZonedDateTime;
 
 use crate::config::Density;
@@ -518,19 +518,20 @@ impl Inbox {
         });
     }
 
-    /// The category tabs: large, centred, with a soft Gmail-red glow around the active one
-    /// (a fainter one while hovered). Drawn by hand so the row can be centred exactly.
+    /// The category tabs: large and centred. The active one gets the same flat, softly red
+    /// pill as the selected mailbox in the sidebar (and the same plain hover fill); there is
+    /// no glow. Drawn by hand so the row can be centred exactly.
     fn tabs(&mut self, ui: &mut Ui) {
         const GAP: f32 = 22.0;
         const PAD: Vec2 = Vec2::new(24.0, 11.0);
         const ICON_GAP: f32 = 9.0;
-        const GLOW_LAYERS: u8 = 7;
-        const GLOW_MARGIN: f32 = 12.0;
+        const ROW_MARGIN: f32 = 6.0;
 
         let categories = self.categories.clone();
         let accent = theme::accent();
-        let glow = theme::glow();
         let text_color = ui.visuals().text_color();
+        let strong_color = ui.visuals().strong_text_color();
+        let hover_fill = ui.visuals().widgets.hovered.weak_bg_fill;
 
         // Lay out every tab first so the whole row can be centred.
         let mut tabs = Vec::with_capacity(categories.len());
@@ -542,7 +543,7 @@ impl Inbox {
             } else {
                 FontId::proportional(18.0)
             };
-            let title_color = if active { accent } else { text_color };
+            let title_color = if active { strong_color } else { text_color };
             let icon = ui.painter().layout_no_wrap(
                 icons::for_category(*category).to_owned(),
                 FontId::proportional(22.0),
@@ -561,7 +562,7 @@ impl Inbox {
         let total_width = tabs.iter().map(|t| t.4.x).sum::<f32>() + GAP * (count - 1.0).max(0.0);
         let row_height = tabs.iter().map(|t| t.4.y).fold(0.0, f32::max);
 
-        ui.add_space(GLOW_MARGIN - 4.0);
+        ui.add_space(ROW_MARGIN);
         let (row, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), row_height), Sense::hover());
         let mut x = row.center().x - total_width / 2.0;
@@ -579,28 +580,12 @@ impl Inbox {
                     Sense::click(),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand);
-            let hover = ui
-                .ctx()
-                .animate_bool(response.id.with("hover"), response.hovered());
-            let strength = if active { 1.0 } else { hover * 0.55 };
-            let radius = 16.0;
-            if strength > 0.0 {
-                let painter = ui.painter();
-                for layer in (1..=GLOW_LAYERS).rev() {
-                    let grow = f32::from(layer) * 1.8;
-                    painter.rect_filled(
-                        rect.expand(grow),
-                        radius + grow,
-                        glow.gamma_multiply(0.055 * strength),
-                    );
-                }
-                painter.rect_filled(rect, radius, glow.gamma_multiply(0.14 * strength));
-                painter.rect_stroke(
-                    rect,
-                    radius,
-                    Stroke::new(1.2, glow.gamma_multiply(0.55 * strength)),
-                    egui::StrokeKind::Inside,
-                );
+            // Same look as the selected row in the sidebar: a flat accent tint, radius 16.
+            if active {
+                ui.painter()
+                    .rect_filled(rect, 16.0, accent.gamma_multiply(0.22));
+            } else if response.hovered() {
+                ui.painter().rect_filled(rect, 16.0, hover_fill);
             }
             let painter = ui.painter();
             let icon_pos = egui::pos2(rect.left() + PAD.x, rect.center().y - icon.size().y / 2.0);
@@ -615,7 +600,7 @@ impl Inbox {
                 self.out(WindowInput::CategorySelected(category));
             }
         }
-        ui.add_space(GLOW_MARGIN);
+        ui.add_space(ROW_MARGIN);
     }
 
     fn list(&mut self, ui: &mut Ui, avatars: &Avatars, density: Density) {

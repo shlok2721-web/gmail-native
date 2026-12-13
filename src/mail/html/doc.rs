@@ -886,6 +886,8 @@ impl<'a> Builder<'a> {
             table_rows.push(built);
         }
 
+        fill_short_rows(&mut table_rows, used_columns.max(1));
+
         let width = parse_width(attr(attrs, "width"));
         let mut frame = BoxBlock {
             background: style.background.as_deref().and_then(rgb),
@@ -902,6 +904,39 @@ impl<'a> Builder<'a> {
             columns: used_columns.max(1),
             rows: table_rows,
         }));
+    }
+}
+
+/// A row with fewer cells than the table has columns would leave a hole on its right. A
+/// browser shows the table's own background there, but email authors never mean that, and in
+/// a native view it reads as a message drawn at half width (one two-cell footer row is enough
+/// to make every one-cell row stop at the first column). The last cell of such a row takes
+/// the columns that are left over, so the row runs the full width of the table.
+fn fill_short_rows(rows: &mut [Row], columns: usize) {
+    // covered[r][c]: some cell (possibly spanning down from an earlier row) sits there.
+    let mut covered = vec![vec![false; columns]; rows.len()];
+    for (r, row) in rows.iter().enumerate() {
+        for cell in &row.cells {
+            let last_row = (r + cell.rowspan.max(1)).min(rows.len());
+            let last_col = (cell.column + cell.colspan.max(1)).min(columns);
+            for covered_row in &mut covered[r..last_row] {
+                for slot in &mut covered_row[cell.column.min(columns)..last_col] {
+                    *slot = true;
+                }
+            }
+        }
+    }
+    for (r, row) in rows.iter_mut().enumerate() {
+        let Some(last) = row.cells.iter_mut().max_by_key(|cell| cell.column) else {
+            continue;
+        };
+        if last.rowspan > 1 {
+            continue;
+        }
+        let start = last.column + last.colspan;
+        if start < columns && covered[r][start..].iter().all(|taken| !taken) {
+            last.colspan += columns - start;
+        }
     }
 }
 
@@ -1031,6 +1066,27 @@ mod tests {
         assert_eq!(next_available_column(&occupied_until, 0, 2, 1), Some(2));
         assert_eq!(next_available_column(&occupied_until, 0, 2, 2), Some(0));
         assert_eq!(next_available_column(&occupied_until, 3, 2, 1), None);
+    }
+
+    #[test]
+    fn short_rows_run_to_the_full_width_of_the_table() {
+        let doc = build(
+            "<table width=\"640\">\
+             <tr><td>one</td></tr>\
+             <tr><td>left</td><td>right</td></tr>\
+             <tr><td>two</td></tr></table>",
+            "m",
+            &[],
+        )
+        .expect("a document");
+        let Some(Block::Table(table)) = doc.blocks.first() else {
+            panic!("expected a table");
+        };
+        assert_eq!(table.columns, 2);
+        assert_eq!(table.rows[0].cells[0].colspan, 2);
+        assert_eq!(table.rows[1].cells[0].colspan, 1);
+        assert_eq!(table.rows[1].cells[1].colspan, 1);
+        assert_eq!(table.rows[2].cells[0].colspan, 2);
     }
 
     #[test]

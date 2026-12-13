@@ -16,11 +16,6 @@ pub fn accent() -> Color32 {
     palette::active().accent.color()
 }
 
-/// Halo around the inbox category tabs.
-pub fn glow() -> Color32 {
-    palette::active().glow.color()
-}
-
 pub fn unread_dot() -> Color32 {
     palette::active().unread_dot.color()
 }

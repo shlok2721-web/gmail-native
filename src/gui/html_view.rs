@@ -20,6 +20,12 @@ pub const PAPER: Color32 = Color32::WHITE;
 pub const PAPER_TEXT: Color32 = Color32::from_rgb(0x20, 0x21, 0x24);
 const BODY_SIZE: f32 = 14.0;
 const LINK_COLOR: Color32 = Color32::from_rgb(0x0b, 0x57, 0xd0);
+/// A fixed-width table at least this wide is an email's outer container ("width=640"), and an
+/// image at least this wide is a banner. Both fill the reading pane, as the message does on a
+/// phone, instead of sitting in a narrow column with the page colour showing beside it.
+const CONTAINER_MIN_WIDTH: f32 = 480.0;
+/// Banners are never enlarged more than this, so a small photo is not blown up absurdly.
+const MAX_BANNER_STRETCH: f32 = 3.0;
 
 pub struct View<'a> {
     pub images: &'a mut ImageCache,
@@ -136,6 +142,54 @@ fn list_block(ui: &mut Ui, items: &[ListItem], view: &mut View<'_>) {
     }
 }
 
+/// Rough width a block would like, used only to share a table's spare width between its
+/// auto-sized columns (text is guessed from its length; it can always wrap).
+fn preferred_block(block: &Block) -> f32 {
+    match block {
+        Block::Text(text) => {
+            let chars: usize = text.runs.iter().map(|run| run.text.chars().count()).sum();
+            (chars as f32 * 7.0).min(640.0)
+        }
+        Block::Image(image) => image.width.unwrap_or(120.0),
+        Block::Rule => 0.0,
+        Block::Button { label, .. } => label.chars().count() as f32 * 8.0 + 32.0,
+        Block::Box(body) => preferred_box(body),
+        Block::List(items) => items
+            .iter()
+            .map(|item| 24.0 + preferred_box(&item.body))
+            .fold(0.0, f32::max),
+        Block::Table(table) => match table.width {
+            TableWidth::Fixed(px) => px,
+            _ => column_wants(table, table.columns.max(1)).iter().sum(),
+        },
+    }
+}
+
+/// An empty box wants nothing, so an empty spacer column does not take half of the table.
+fn preferred_box(body: &BoxBlock) -> f32 {
+    if body.children.is_empty() {
+        return 0.0;
+    }
+    let padding = body.padding.left + body.padding.right + body.margin.left + body.margin.right;
+    body.children.iter().map(preferred_block).fold(0.0, f32::max) + padding
+}
+
+/// What each column would like, from the cells that sit in exactly that column.
+fn column_wants(table: &Table, columns: usize) -> Vec<f32> {
+    let mut wants = vec![0.0_f32; columns];
+    for row in &table.rows {
+        for cell in &row.cells {
+            if cell.colspan == 1 && cell.column < columns {
+                let want = preferred_box(&cell.body);
+                if want > wants[cell.column] {
+                    wants[cell.column] = want;
+                }
+            }
+        }
+    }
+    wants
+}
+
 fn table_block(ui: &mut Ui, table: &Table, view: &mut View<'_>) {
     if table.rows.is_empty() {
         return;
@@ -143,6 +197,7 @@ fn table_block(ui: &mut Ui, table: &Table, view: &mut View<'_>) {
     let outer = table.frame.margin;
     let avail = (ui.available_width() - outer.left - outer.right).max(40.0);
     let total = match table.width {
+        TableWidth::Fixed(px) if px >= CONTAINER_MIN_WIDTH => avail,
         TableWidth::Fixed(px) => px.min(avail),
         TableWidth::Percent(p) => avail * p / 100.0,
         TableWidth::Auto => avail,
@@ -150,7 +205,7 @@ fn table_block(ui: &mut Ui, table: &Table, view: &mut View<'_>) {
     .max(40.0);
     let columns = table.columns.max(1);
 
-    // Column widths: explicit cell widths first, the rest shared equally.
+    // Column widths: explicit cell widths first, the rest shared by what the columns hold.
     let mut widths: Vec<Option<f32>> = vec![None; columns];
     for row in &table.rows {
         for cell in &row.cells {
@@ -169,27 +224,50 @@ fn table_block(ui: &mut Ui, table: &Table, view: &mut View<'_>) {
     }
     let fixed_sum: f32 = widths.iter().flatten().sum();
     let free_cols = widths.iter().filter(|w| w.is_none()).count();
-    let scale = if fixed_sum > total && fixed_sum > 0.0 {
+    let mut scale = if fixed_sum > total && fixed_sum > 0.0 {
         total / fixed_sum
     } else {
         1.0
     };
-    let free_each = if free_cols > 0 {
-        ((total - fixed_sum * scale) / free_cols as f32).max(24.0)
-    } else {
-        0.0
-    };
-    let col_w: Vec<f32> = widths
-        .iter()
-        .map(|w| w.map_or(free_each, |w| w * scale))
+    // Every column has a width of its own and the table was given one: as in a browser, the
+    // columns grow to fill it rather than leaving the rest of the table empty.
+    if free_cols == 0 && fixed_sum > 0.0 && !matches!(table.width, TableWidth::Auto) {
+        scale = total / fixed_sum;
+    }
+    let wants = column_wants(table, columns);
+    let spare = (total - fixed_sum * scale).max(0.0);
+    let weight_sum: f32 = (0..columns)
+        .filter(|c| widths[*c].is_none())
+        .map(|c| wants[c].max(1.0))
+        .sum();
+    let col_w: Vec<f32> = (0..columns)
+        .map(|c| match widths[c] {
+            Some(w) => w * scale,
+            None => {
+                let share = if weight_sum > 0.0 {
+                    spare * wants[c].max(1.0) / weight_sum
+                } else {
+                    0.0
+                };
+                // A column with content keeps room to show it; an empty one may shrink away.
+                if wants[c] > 0.0 {
+                    share.max(24.0)
+                } else {
+                    share
+                }
+            }
+        })
         .collect();
 
-    let layout = match table.align {
-        DocAlign::Center => Layout::top_down(Align::Center),
-        DocAlign::Right => Layout::top_down(Align::Max),
-        DocAlign::Left => Layout::top_down(Align::Min),
+    // A table narrower than its surroundings is placed by its own `align`; it used to be
+    // pinned to the left whatever it said.
+    let offset = match table.align {
+        DocAlign::Center => ((avail - total) / 2.0).max(0.0),
+        DocAlign::Right => (avail - total).max(0.0),
+        DocAlign::Left => 0.0,
     };
-    ui.with_layout(layout, |ui| {
+
+    let mut draw = |ui: &mut Ui| {
         let mut frame = Frame::new()
             .inner_margin(margin(table.frame.padding))
             .outer_margin(margin(outer));
@@ -233,7 +311,16 @@ fn table_block(ui: &mut Ui, table: &Table, view: &mut View<'_>) {
                 });
             }
         });
-    });
+    };
+    if offset > 0.5 {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(offset);
+            ui.vertical(|ui| draw(ui));
+        });
+    } else {
+        draw(ui);
+    }
 }
 
 fn image_block(ui: &mut Ui, image: &ImageBlock, view: &mut View<'_>) {
@@ -270,6 +357,10 @@ fn image_block(ui: &mut Ui, image: &ImageBlock, view: &mut View<'_>) {
             let max_w = ui.available_width().max(20.0);
             if size.x > max_w {
                 size *= max_w / size.x;
+            } else if size.x >= CONTAINER_MIN_WIDTH && size.x < max_w {
+                // A banner narrower than its container would leave the container's colour
+                // showing beside it; stretch it across, keeping its proportions.
+                size *= (max_w / size.x).min(MAX_BANNER_STRETCH);
             }
             let sense = if image.link.is_some() {
                 Sense::click()

@@ -24,7 +24,7 @@ const HEADER: &str = "\
 # Edit and save: the running app reloads this file by itself.
 # Values are \"#rrggbb\" (or \"#rrggbbaa\"). Delete a line to restore its built-in colour.
 #   accent      selected items, Compose, buttons
-#   glow        halo around the Primary / Promotions / Social tabs
+#   glow        no longer used (the category tabs now follow `accent`); kept so old files load
 #   unread_dot  dot in front of unread conversations
 #   star        starred star
 #   link        hyperlinks
@@ -125,6 +125,9 @@ pub struct IconColors {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Palette {
     pub accent: Hex,
+    /// Unused since the tab glow was removed; still read and written so existing
+    /// `ui-colors.toml` files keep loading.
+    #[allow(dead_code)]
     pub glow: Hex,
     pub unread_dot: Hex,
     pub star: Hex,
