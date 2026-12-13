@@ -46,6 +46,11 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      # Prunes stale entries and syncs Cargo.lock with Cargo.toml (no version upgrades).
+      # Committed below so the --locked jobs pass on the next run.
+      - name: Sync Cargo.lock with Cargo.toml
+        run: cargo update --workspace
+
       - name: Apply Rust formatting
         run: cargo fmt --all
 
@@ -66,8 +71,8 @@ jobs:
         if: ${{ !cancelled() && github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' && github.ref_type == 'branch' }}
         uses: stefanzweifel/git-auto-commit-action@b863ae1933cb653a53c021fe36dbb774e1fb9403 # v5.2.0
         with:
-          commit_message: "ci: apply rustfmt and clippy fixes [skip ci]"
-          file_pattern: "**/*.rs"
+          commit_message: "ci: apply rustfmt/clippy fixes and sync Cargo.lock [skip ci]"
+          file_pattern: "**/*.rs Cargo.lock"
 
       - name: Verify Rust formatting
         shell: bash

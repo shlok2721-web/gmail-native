@@ -207,9 +207,7 @@ pub fn install(ctx: &Context) {
 /// but with generous margins instead of egui's default 8px so content never touches the
 /// window edge.
 pub fn panel_frame(style: &egui::Style, margin: egui::Margin) -> egui::Frame {
-    egui::Frame::new()
-        .inner_margin(margin)
-        .fill(style.visuals.panel_fill)
+    egui::Frame::new().inner_margin(margin).fill(style.visuals.panel_fill)
 }
 
 /// Appends a few widely installed OS fonts after egui's own, only if they exist, so
