@@ -51,6 +51,62 @@ pub fn open_uri(uri: &str) -> std::io::Result<()> {
     open::that_detached(uri.trim())
 }
 
+/// Query parameters that exist only to tell the sender who clicked and where from.
+const TRACKING_PARAMS: &[&str] = &[
+    "fbclid",
+    "gclid",
+    "gclsrc",
+    "dclid",
+    "msclkid",
+    "yclid",
+    "mc_eid",
+    "mc_cid",
+    "_hsenc",
+    "_hsmi",
+    "mkt_tok",
+    "igshid",
+    "oly_enc_id",
+    "oly_anon_id",
+    "vero_id",
+    "vero_conv",
+    "wickedid",
+];
+
+/// Removes well-known tracking parameters (`utm_*`, `fbclid`, `gclid`, `mc_eid`, ...) from an
+/// `http(s)` link before it is opened. Anything else, including other schemes, is returned
+/// unchanged. Redirect-style trackers that hide the identifier in the path cannot be cleaned.
+pub fn strip_tracking_params(uri: &str) -> String {
+    let trimmed = uri.trim();
+    let Ok(mut url) = url::Url::parse(trimmed) else {
+        return trimmed.to_owned();
+    };
+    if !matches!(url.scheme(), "http" | "https") || url.query().is_none() {
+        return trimmed.to_owned();
+    }
+    let all: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    let kept: Vec<&(String, String)> = all
+        .iter()
+        .filter(|(key, _)| {
+            let key = key.to_ascii_lowercase();
+            !(key.starts_with("utm_") || TRACKING_PARAMS.contains(&key.as_str()))
+        })
+        .collect();
+    if kept.len() == all.len() {
+        return trimmed.to_owned();
+    }
+    if kept.is_empty() {
+        url.set_query(None);
+    } else {
+        url.query_pairs_mut()
+            .clear()
+            .extend_pairs(kept.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    }
+    url.to_string()
+}
+
 static RUNTIME: OnceLock<Handle> = OnceLock::new();
 
 /// The process-wide async runtime: a single dedicated thread (plus tokio's blocking pool for
@@ -80,4 +136,36 @@ where
     F::Output: Send + 'static,
 {
     runtime().spawn(future)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_tracking_params;
+
+    #[test]
+    fn removes_tracking_parameters_and_keeps_the_rest() {
+        assert_eq!(
+            strip_tracking_params(
+                "https://shop.example/p?id=7&utm_source=mail&fbclid=abc&color=red"
+            ),
+            "https://shop.example/p?id=7&color=red"
+        );
+        assert_eq!(
+            strip_tracking_params("https://shop.example/p?utm_campaign=x&mc_eid=1"),
+            "https://shop.example/p"
+        );
+    }
+
+    #[test]
+    fn leaves_clean_links_and_other_schemes_alone() {
+        assert_eq!(
+            strip_tracking_params("https://shop.example/p?id=7"),
+            "https://shop.example/p?id=7"
+        );
+        assert_eq!(
+            strip_tracking_params("mailto:a@example.com?subject=utm_x"),
+            "mailto:a@example.com?subject=utm_x"
+        );
+        assert_eq!(strip_tracking_params("not a url"), "not a url");
+    }
 }

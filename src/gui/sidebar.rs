@@ -38,54 +38,41 @@ impl Sidebar {
 
     pub fn ui(&mut self, ui: &mut Ui) {
         ui.add_space(6.0);
-        let compose =
-            egui::Button::new(RichText::new(format!("{}  Compose", icons::PENCIL_SIMPLE)).strong())
-                .fill(theme::ACCENT.gamma_multiply(0.25))
-                .min_size(Vec2::new(130.0, 38.0))
-                .corner_radius(16.0);
+        let compose = egui::Button::new(
+            RichText::new(format!("{}  Compose", icons::PENCIL_SIMPLE)).strong(),
+        )
+        .fill(theme::ACCENT.gamma_multiply(0.25))
+        .min_size(Vec2::new(130.0, 38.0))
+        .corner_radius(16.0);
         if ui.add(compose).clicked() {
             self.tx.emit(WindowInput::ComposeRequested);
         }
         ui.add_space(8.0);
 
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for label in SystemLabel::SIDEBAR {
-                    let count = self
-                        .snapshot
-                        .counts
-                        .iter()
-                        .find(|(l, _)| *l == label)
-                        .map(|(_, n)| *n);
-                    let mailbox = Mailbox::System(label);
-                    if self.row(
-                        ui,
-                        icons::for_system_label(label),
-                        label.title(),
-                        count,
-                        &mailbox,
-                    ) {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for label in SystemLabel::SIDEBAR {
+                let count = self
+                    .snapshot
+                    .counts
+                    .iter()
+                    .find(|(l, _)| *l == label)
+                    .map(|(_, n)| *n);
+                let mailbox = Mailbox::System(label);
+                if self.row(ui, icons::for_system_label(label), label.title(), count, &mailbox) {
+                    self.choose(mailbox);
+                }
+            }
+            if !self.snapshot.user.is_empty() {
+                ui.add_space(10.0);
+                ui.label(RichText::new("Labels").small().weak());
+                for label in self.snapshot.user.clone() {
+                    let mailbox = Mailbox::User(label.id.clone());
+                    if self.row(ui, icons::TAG, &label.name, Some(label.threads_unread), &mailbox) {
                         self.choose(mailbox);
                     }
                 }
-                if !self.snapshot.user.is_empty() {
-                    ui.add_space(10.0);
-                    ui.label(RichText::new("Labels").small().weak());
-                    for label in self.snapshot.user.clone() {
-                        let mailbox = Mailbox::User(label.id.clone());
-                        if self.row(
-                            ui,
-                            icons::TAG,
-                            &label.name,
-                            Some(label.threads_unread),
-                            &mailbox,
-                        ) {
-                            self.choose(mailbox);
-                        }
-                    }
-                }
-            });
+            }
+        });
     }
 
     fn choose(&mut self, mailbox: Mailbox) {
@@ -95,30 +82,16 @@ impl Sidebar {
         }
     }
 
-    fn row(
-        &self,
-        ui: &mut Ui,
-        icon: &str,
-        title: &str,
-        count: Option<u32>,
-        mailbox: &Mailbox,
-    ) -> bool {
+    fn row(&self, ui: &mut Ui, icon: &str, title: &str, count: Option<u32>, mailbox: &Mailbox) -> bool {
         let active = *mailbox == self.selected;
-        let (rect, response) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::click());
         let visuals = ui.visuals();
         if active {
-            ui.painter()
-                .rect_filled(rect, 16.0, theme::ACCENT.gamma_multiply(0.22));
+            ui.painter().rect_filled(rect, 16.0, theme::ACCENT.gamma_multiply(0.22));
         } else if response.hovered() {
-            ui.painter()
-                .rect_filled(rect, 16.0, visuals.widgets.hovered.weak_bg_fill);
+            ui.painter().rect_filled(rect, 16.0, visuals.widgets.hovered.weak_bg_fill);
         }
-        let color = if active {
-            visuals.strong_text_color()
-        } else {
-            visuals.text_color()
-        };
+        let color = if active { visuals.strong_text_color() } else { visuals.text_color() };
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink2(Vec2::new(12.0, 0.0)))

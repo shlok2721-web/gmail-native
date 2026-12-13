@@ -4,8 +4,24 @@
 //! the fetching task); the UI thread only uploads finished pixels as textures. Remote images
 //! are fetched only after the person agrees for that message (or the global setting is on),
 //! over HTTPS, with a size cap and a redirect limit.
+//!
+//! Privacy and network-safety rules for remote images (an image URL in a message is chosen by
+//! the sender, so it is treated as hostile):
+//! * nothing is requested until the person allows images for that message;
+//! * HTTPS only, default port only, and only addresses on the public internet: IP literals,
+//!   `localhost`-style names and any DNS answer pointing at a private, loopback, link-local or
+//!   otherwise internal address are refused, including on every redirect hop. A message cannot
+//!   make the app probe the home or office network;
+//! * no cookies, no `Referer`, no account credentials, and a generic `User-Agent`, so the request
+//!   does not say which mail client or account it came from;
+//! * 5 MB download cap, SVG refused, decoder limits on dimensions and memory.
+//!
+//! What cannot be hidden: once images are allowed, the sender's server sees the request, so it
+//! learns the message was opened, when, and from which IP address. That is why images stay off
+//! by default; use a VPN or proxy (the system proxy settings are honoured) if it matters.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -16,6 +32,10 @@ const MAX_REMOTE_IMAGE_BYTES: usize = 5_000_000;
 const MAX_CACHED_TEXTURES: usize = 16;
 /// Longest edge a decoded image is kept at, bounding texture memory.
 const MAX_EDGE: u32 = 1280;
+/// Largest image the decoder will even start on, whatever its file size. A few kilobytes of
+/// PNG can describe a billion pixels; this refuses those before any pixel memory is allocated.
+const MAX_DECODE_EDGE: u32 = 6000;
+const MAX_DECODE_ALLOC: u64 = 256 * 1024 * 1024;
 
 /// What the UI should draw for an image right now.
 pub enum Loaded {
@@ -56,6 +76,87 @@ impl Default for ImageCache {
     }
 }
 
+/// True for an address on the public internet. Everything that is private, loopback,
+/// link-local, carrier-grade NAT, multicast, documentation, benchmarking or reserved is false.
+pub(crate) fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            !(v4.is_unspecified()
+                || v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_multicast()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 198 && (o[1] & 0xfe) == 18)
+                || o[0] >= 240)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(v4));
+            }
+            let s = v6.segments();
+            !(v6.is_unspecified()
+                || v6.is_loopback()
+                || v6.is_multicast()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || (s[0] & 0xffc0) == 0xfec0
+                || (s[0] == 0x2001 && s[1] == 0x0db8)
+                || (s[0] == 0x0064 && s[1] == 0xff9b))
+        }
+    }
+}
+
+/// Whether the app may even try to request this image URL: HTTPS, the default port, and a host
+/// that is not an internal name or a non-public IP literal. (Names are checked again after DNS
+/// resolution by [`PublicOnlyResolver`].)
+pub(crate) fn url_is_allowed(url: &Url) -> bool {
+    if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty() {
+        return false;
+    }
+    match url.host() {
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            !(name == "localhost"
+                || name.ends_with(".localhost")
+                || name.ends_with(".local")
+                || name.ends_with(".internal")
+                || name.ends_with(".lan")
+                || name.ends_with(".home.arpa")
+                || !name.contains('.'))
+        }
+        Some(url::Host::Ipv4(ip)) => is_public_ip(IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => is_public_ip(IpAddr::V6(ip)),
+        None => false,
+    }
+}
+
+/// DNS resolver that drops every non-public answer, so a hostname an attacker controls cannot
+/// point the app at an address inside the user's network (including DNS-rebinding tricks).
+struct PublicOnlyResolver;
+
+impl reqwest::dns::Resolve for PublicOnlyResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(public_addresses(name.as_str().to_owned()))
+    }
+}
+
+async fn public_addresses(
+    host: String,
+) -> Result<reqwest::dns::Addrs, Box<dyn std::error::Error + Send + Sync>> {
+    let answers = tokio::net::lookup_host((host.as_str(), 0)).await?;
+    let public: Vec<SocketAddr> = answers.filter(|addr| is_public_ip(addr.ip())).collect();
+    if public.is_empty() {
+        return Err(format!("{host} does not resolve to a public address").into());
+    }
+    Ok(Box::new(public.into_iter()))
+}
+
 static REMOTE_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
 
 fn remote_client() -> Option<&'static reqwest::Client> {
@@ -63,9 +164,21 @@ fn remote_client() -> Option<&'static reqwest::Client> {
         .get_or_init(|| {
             reqwest::Client::builder()
                 .https_only(true)
-                .redirect(reqwest::redirect::Policy::limited(3))
+                // No `Referer` on redirects (the first URL often carries a tracking token).
+                .referer(false)
+                .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                    if attempt.previous().len() >= 3 {
+                        attempt.error("too many redirects")
+                    } else if !url_is_allowed(attempt.url()) {
+                        attempt.error("redirect to a disallowed address")
+                    } else {
+                        attempt.follow()
+                    }
+                }))
+                .dns_resolver(Arc::new(PublicOnlyResolver))
                 .timeout(Duration::from_secs(15))
-                .user_agent("Gmail Native/0.5 (remote message images)")
+                // A generic value: it must not reveal the mail client to the sender.
+                .user_agent("Mozilla/5.0 (compatible)")
                 .build()
                 .ok()
         })
@@ -74,10 +187,13 @@ fn remote_client() -> Option<&'static reqwest::Client> {
 
 async fn fetch_remote_image(url: &str) -> Result<Vec<u8>, String> {
     let client = remote_client().ok_or_else(|| "HTTP client could not be created".to_owned())?;
-    let host = Url::parse(url)
-        .ok()
-        .and_then(|parsed| parsed.host_str().map(str::to_owned))
-        .unwrap_or_else(|| "unknown host".to_owned());
+    let parsed = Url::parse(url).map_err(|_| "invalid image address".to_owned())?;
+    if !url_is_allowed(&parsed) {
+        return Err(
+            "image address refused (needs https, the default port and a public host)".to_owned(),
+        );
+    }
+    let host = parsed.host_str().unwrap_or("unknown host").to_owned();
     let mut response = client
         .get(url)
         .header(
@@ -144,8 +260,17 @@ async fn fetch_remote_image(url: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Decodes `bytes` into an egui image, shrinking anything larger than [`MAX_EDGE`].
+#[allow(clippy::field_reassign_with_default)] // `Limits` is #[non_exhaustive]
 pub fn decode(bytes: &[u8]) -> Option<ColorImage> {
-    let mut image = image::load_from_memory(bytes).ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODE_EDGE);
+    limits.max_image_height = Some(MAX_DECODE_EDGE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    reader.limits(limits);
+    let mut image = reader.decode().ok()?;
     if image.width().max(image.height()) > MAX_EDGE {
         image = image.resize(MAX_EDGE, MAX_EDGE, image::imageops::FilterType::Triangle);
     }
@@ -313,5 +438,52 @@ impl Avatars {
 
     pub fn clear(&mut self) {
         self.textures.clear();
+    }
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+
+    fn allowed(url: &str) -> bool {
+        url_is_allowed(&Url::parse(url).expect("test url"))
+    }
+
+    #[test]
+    fn only_public_https_hosts_on_the_default_port_are_allowed() {
+        assert!(allowed("https://images.example.com/a.png"));
+        assert!(allowed("https://8.8.8.8/a.png"));
+        assert!(!allowed("http://images.example.com/a.png"));
+        assert!(!allowed("https://images.example.com:8443/a.png"));
+        assert!(!allowed("https://user:pw@images.example.com/a.png"));
+        for blocked in [
+            "https://localhost/a.png",
+            "https://printer.local/a.png",
+            "https://nas.internal/a.png",
+            "https://router/a.png",
+            "https://127.0.0.1/a.png",
+            "https://10.0.0.5/a.png",
+            "https://192.168.1.1/a.png",
+            "https://172.16.0.1/a.png",
+            "https://169.254.169.254/latest/meta-data",
+            "https://100.64.0.1/a.png",
+            "https://[::1]/a.png",
+            "https://[fe80::1]/a.png",
+            "https://[fd00::1]/a.png",
+            "https://[::ffff:192.168.0.1]/a.png",
+        ] {
+            assert!(!allowed(blocked), "{blocked} must be refused");
+        }
+    }
+
+    #[test]
+    fn address_classification_matches_the_public_internet() {
+        assert!(is_public_ip("1.1.1.1".parse().unwrap()));
+        assert!(is_public_ip("2606:4700:4700::1111".parse().unwrap()));
+        assert!(!is_public_ip("0.0.0.0".parse().unwrap()));
+        assert!(!is_public_ip("224.0.0.1".parse().unwrap()));
+        assert!(!is_public_ip("255.255.255.255".parse().unwrap()));
+        assert!(!is_public_ip("198.18.0.1".parse().unwrap()));
+        assert!(!is_public_ip("2001:db8::1".parse().unwrap()));
     }
 }

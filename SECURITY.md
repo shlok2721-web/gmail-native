@@ -26,13 +26,13 @@ and how to report a problem.
   allow-list sanitizer (`ammonia`) before anything reaches the screen: scripts, styles from
   outside, forms, event handlers and any URL scheme other than `http(s)`/`mailto` are removed.
   The default renderer is a small native layout engine, not an HTML/JS engine. Remote images are
-  blocked until you allow them for a message.
-- **Optional Blitz rich view is isolated.** When built with `--features blitz`, the Blitz engine
-  runs only in a separate, short-lived child process that has no keyring, account or database
-  access and no network provider. It receives HTML that is sanitized again with images and
-  `url(...)` removed, and the parent enforces input/output size limits and a 15 s time limit. See
-  `src/rich_render.rs`. This reduces, but does not eliminate, the risk of a bug in a young CSS
-  engine: the child is a normal unprivileged process, not an OS-level sandbox.
+  blocked until you allow them for a message. When allowed, an image request is HTTPS-only,
+  default-port-only and limited to public internet addresses (private, loopback and link-local
+  addresses are refused after DNS resolution and on every redirect), sends no cookies, `Referer`
+  or credentials, and uses a generic `User-Agent`. Downloads are size-capped, SVG is refused, and
+  the decoder has dimension and memory limits.
+- **Link hygiene.** Only `http`, `https` and `mailto` links are ever handed to the operating
+  system, and well-known tracking query parameters are removed first.
 - **No `unsafe` Rust in this crate** (`unsafe_code = "forbid"`), and release builds keep
   arithmetic overflow checks on, so a malformed message ends in a controlled abort rather than a
   silently wrong length or index.

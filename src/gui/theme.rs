@@ -1,13 +1,20 @@
 //! Look and feel: Gmail-like colours in light and dark, one icon font, optional system fonts
 //! as a fallback for scripts egui's built-in fonts do not cover (CJK, Arabic, ...).
 
-use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, Stroke, ThemePreference};
+use egui::{
+    Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
+    ThemePreference,
+};
 
 use crate::config::ColorSchemePref;
 
 pub const ACCENT: Color32 = Color32::from_rgb(0xc5, 0x22, 0x1f);
 pub const UNREAD_DOT: Color32 = Color32::from_rgb(0x1a, 0x73, 0xe8);
 pub const STAR_COLOR: Color32 = Color32::from_rgb(0xf4, 0xb4, 0x00);
+
+/// Horizontal breathing room used consistently around the header, sidebar and the main
+/// content panel, so none of them feels glued to the window edge.
+pub const PANEL_MARGIN: i8 = 20;
 
 pub fn apply_color_scheme(ctx: &Context, pref: ColorSchemePref) {
     ctx.set_theme(match pref {
@@ -158,10 +165,25 @@ pub fn install(ctx: &Context) {
 
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         ctx.style_mut_of(theme, |style| {
-            style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-            style.spacing.button_padding = egui::vec2(10.0, 5.0);
-            style.visuals.window_corner_radius = 10.0.into();
-            style.visuals.menu_corner_radius = 8.0.into();
+            // Default egui sizing (≈14px body text, 8px spacing) reads as cramped and tiny on
+            // a modern desktop display. Scale everything up a notch for a roomier, easier to
+            // read layout closer to a native app than a dense web page.
+            style.text_styles = [
+                (TextStyle::Heading, FontId::proportional(24.0)),
+                (TextStyle::Body, FontId::proportional(15.5)),
+                (TextStyle::Monospace, FontId::monospace(14.5)),
+                (TextStyle::Button, FontId::proportional(15.5)),
+                (TextStyle::Small, FontId::proportional(13.0)),
+            ]
+            .into();
+            style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+            style.spacing.button_padding = egui::vec2(12.0, 7.0);
+            style.spacing.interact_size.y = 28.0;
+            style.spacing.icon_width = 18.0;
+            style.spacing.icon_width_inner = 10.0;
+            style.spacing.scroll.bar_width = 10.0;
+            style.visuals.window_corner_radius = 12.0.into();
+            style.visuals.menu_corner_radius = 10.0.into();
             for widget in [
                 &mut style.visuals.widgets.noninteractive,
                 &mut style.visuals.widgets.inactive,
@@ -169,13 +191,23 @@ pub fn install(ctx: &Context) {
                 &mut style.visuals.widgets.active,
                 &mut style.visuals.widgets.open,
             ] {
-                widget.corner_radius = 6.0.into();
+                widget.corner_radius = 8.0.into();
             }
             style.visuals.selection.bg_fill = ACCENT.gamma_multiply(0.55);
             style.visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
             style.visuals.hyperlink_color = Color32::from_rgb(0x1a, 0x73, 0xe8);
+            // Smooth, quick transitions so hover/selection states fade instead of snapping,
+            // which is a big part of what makes an immediate-mode UI feel "native".
+            style.animation_time = 0.12;
         });
     }
+}
+
+/// The frame used for the header, sidebar and content panels: the panel's normal background,
+/// but with generous margins instead of egui's default 8px so content never touches the
+/// window edge.
+pub fn panel_frame(style: &egui::Style, margin: egui::Margin) -> egui::Frame {
+    egui::Frame::new().inner_margin(margin).fill(style.visuals.panel_fill)
 }
 
 /// Appends a few widely installed OS fonts after egui's own, only if they exist, so

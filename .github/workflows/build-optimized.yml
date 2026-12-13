@@ -229,105 +229,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Experimental: the optional Blitz "rich view" (cargo feature `blitz`). It was written
-  # without being compiled, so this job is allowed to fail without failing the workflow; its
-  # log and binary (artifact `logs-blitz-*` / `gmail-native-blitz-*`) are what to look at.
-  blitz:
-    name: Blitz rich view (${{ matrix.name }}, experimental)
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: linux, os: ubuntu-24.04 }
-          - { name: windows, os: windows-latest }
-          - { name: macos, os: macos-latest }
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install fontconfig development files (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libfontconfig1-dev pkg-config
-
-      - name: Install stable Rust toolchain
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable as of 2026-11-29; dtolnay/rust-toolchain has no version tags, so Dependabot/Renovate (configured for github-actions) must refresh this SHA to track new stable Rust releases
-
-      # Vendored OpenSSL (SQLCipher) is built with Perl. In Git Bash on Windows the first `perl`
-      # is Git's trimmed MSYS copy, which lacks modules OpenSSL's Configure needs. Use the
-      # Strawberry Perl that ships on the runner instead.
-      - name: Use Strawberry Perl for the OpenSSL build (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -x "/c/Strawberry/perl/bin/perl.exe"
-          echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
-          echo 'C:\Strawberry\perl\bin' >> "$GITHUB_PATH"
-
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Check, test and build with the blitz feature
-        shell: bash
-        run: |
-          set -o pipefail
-          mkdir -p logs
-          {
-            echo "== cargo check =="
-            cargo check --locked --features blitz --all-targets
-            echo "== cargo test =="
-            cargo test --locked --features blitz --all-targets
-            echo "== cargo build --release =="
-            cargo build --release --locked --features blitz
-          } 2>&1 | tee logs/blitz-${{ matrix.name }}.log
-
-      # End-to-end check of the isolated renderer: HTML in on stdin, pixels out on stdout
-      # (8-byte header + width*height*4 bytes). Skipped on Windows, where the executable is a
-      # GUI-subsystem program and shell pipes behave differently; the unit tests cover it there.
-      - name: Smoke test the renderer child process
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
-          printf '<h1>Hello</h1><p>World <b>bold</b></p><table><tr><td>a</td><td>b</td></tr></table>' \
-            | ./target/release/gmail-native --render-html 400 1.0 > render.bin
-          SIZE=$(wc -c < render.bin)
-          echo "renderer produced ${SIZE} bytes"
-          test "${SIZE}" -gt 1000
-
-      - name: Package binary
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          if [ "${RUNNER_OS}" = "Windows" ]; then
-            cp target/release/gmail-native.exe out/gmail-native-blitz-${{ matrix.name }}.exe
-          else
-            cp target/release/gmail-native out/gmail-native-blitz-${{ matrix.name }}
-          fi
-
-      - name: Upload binary
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: gmail-native-blitz-${{ matrix.name }}
-          path: out/
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Upload logs
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: logs-blitz-${{ matrix.name }}
-          path: logs/
-          if-no-files-found: ignore
-          retention-days: 14
-
   release:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
@@ -344,7 +245,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          # Only the release archives, never the logs or the experimental Blitz binaries.
+          # Only the release archives, never the logs.
           for target in linux-x86_64 linux-aarch64 windows-x86_64 macos-arm64 macos-x86_64; do
             gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
               --name "gmail-native-${target}" --dir dist

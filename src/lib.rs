@@ -5,20 +5,17 @@
 //! * `platform`, `secret_store`, `ipc`, `services`: the few places that touch the operating
 //!   system (paths, credential vault, notifications, process hand-off).
 //! * `gui`: the egui user interface. `notifier`: the headless background mode.
-//! * `rich_render` (feature `blitz`): optional Blitz HTML renderer, run in an isolated child process.
 
 pub mod config;
 pub mod db;
 pub mod errors;
-pub mod gmail;
 pub mod gui;
+pub mod gmail;
 pub mod ipc;
 pub mod mail;
 pub mod models;
 pub mod notifier;
 pub mod platform;
-#[cfg(feature = "blitz")]
-pub mod rich_render;
 pub mod secret_store;
 pub mod services;
 pub mod session;

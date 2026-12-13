@@ -90,20 +90,6 @@ cssparser = "0.34"
 html5ever = "0.40"
 markup5ever_rcdom = "0.40"
 
-# Optional "rich view" for HTML mail (feature `blitz`, off by default): Blitz (Stylo CSS engine +
-# Taffy layout + Parley text, https://github.com/DioxusLabs/blitz) lays out the already-sanitized
-# message and the Vello CPU rasteriser draws it to an image. It runs in a separate, short-lived
-# child process (see src/rich_render.rs) so an engine bug can never take the mail client down.
-# All Blitz / AnyRender crates are pinned to one mutually compatible release set; bump them
-# together. `default-features = false` drops SVG, accessibility, WOFF and file-input support,
-# none of which mail needs and all of which add attack surface.
-blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["system-fonts"], optional = true }
-blitz-html = { version = "=0.3.0-beta.7", optional = true }
-blitz-paint = { version = "=0.3.0-beta.7", default-features = false, optional = true }
-blitz-traits = { version = "=0.3.0-beta.7", default-features = false, optional = true }
-anyrender = { version = "=0.16.0", optional = true }
-anyrender_vello_cpu = { version = "=0.20.0", optional = true }
-
 # Sending pasted HTML: CSS inliner. `default-features = false` is a *privacy* requirement:
 # the default `http` and `file` features would let a pasted `<link>` make the app fetch a URL
 # or read a local file.
@@ -124,15 +110,6 @@ tokio = { version = "1", features = ["rt", "macros", "time"] }
 # `demo` fills the window with sample mail (no account needed). Development aid for
 # screenshots and UI checks; never enabled in release builds.
 [features]
-# Rich HTML rendering through Blitz, isolated in a child process. See the README.
-blitz = [
-    "dep:blitz-dom",
-    "dep:blitz-html",
-    "dep:blitz-paint",
-    "dep:blitz-traits",
-    "dep:anyrender",
-    "dep:anyrender_vello_cpu",
-]
 demo = []
 
 [lints.rust]

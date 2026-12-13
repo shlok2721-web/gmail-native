@@ -9,8 +9,6 @@ pub mod icons;
 pub mod images;
 pub mod inbox;
 pub mod msg;
-#[cfg(feature = "blitz")]
-pub mod rich_view;
 pub mod settings;
 pub mod sidebar;
 pub mod signin;
@@ -33,12 +31,11 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Closing the window: hand over to the headless notifier when background mode is on.
-        if ctx.input(|i| i.viewport().close_requested())
-            && !self.closing_to_background
-            && self.window.wants_background()
-        {
-            self.closing_to_background = true;
-            crate::ipc::spawn_daemon();
+        if ctx.input(|i| i.viewport().close_requested()) && !self.closing_to_background {
+            if self.window.wants_background() {
+                self.closing_to_background = true;
+                crate::ipc::spawn_daemon();
+            }
         }
     }
 }
@@ -74,12 +71,7 @@ fn window_icon() -> egui::IconData {
         let t = (x as f32 - 14.0) / 36.0;
         let y = 20.0 + 12.0 * (1.0 - (2.0 * t - 1.0).abs());
         for dy in 0..3 {
-            put(
-                &mut rgba,
-                x,
-                (y as usize + dy).min(N - 1),
-                [0xc5, 0x22, 0x1f, 0xff],
-            );
+            put(&mut rgba, x, (y as usize + dy).min(N - 1), [0xc5, 0x22, 0x1f, 0xff]);
         }
     }
     egui::IconData {

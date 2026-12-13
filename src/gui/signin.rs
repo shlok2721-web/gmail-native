@@ -71,11 +71,7 @@ impl SignIn {
         ui.vertical_centered(|ui| {
             ui.set_max_width(480.0);
             ui.add_space((ui.available_height() * 0.18).max(20.0));
-            ui.label(
-                RichText::new(super::icons::TRAY)
-                    .size(54.0)
-                    .color(theme::ACCENT),
-            );
+            ui.label(RichText::new(super::icons::TRAY).size(54.0).color(theme::ACCENT));
             ui.add_space(8.0);
             ui.label(RichText::new("Welcome to Gmail Native").size(24.0).strong());
             ui.add_space(8.0);
@@ -115,8 +111,7 @@ impl SignIn {
                             .password(true)
                             .desired_width(f32::INFINITY),
                     );
-                    let submit =
-                        secret.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let submit = secret.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if ui.button("Open Google Cloud Console").clicked() {
                         self.tx.emit(WindowInput::OpenConsole);
                     }
@@ -130,8 +125,7 @@ impl SignIn {
                                 self.tx.emit(WindowInput::OAuthForgetRequested);
                             }
                         }
-                        let save =
-                            ui.add(egui::Button::new("Save and continue").fill(theme::ACCENT));
+                        let save = ui.add(egui::Button::new("Save and continue").fill(theme::ACCENT));
                         if save.clicked() || submit {
                             match credential_store::validate(&self.client_id, &self.client_secret) {
                                 Ok(client) => {
@@ -157,23 +151,15 @@ impl SignIn {
         }
         ui.add_space(4.0);
         if ui
-            .add_enabled(
-                enabled,
-                egui::Button::new(RichText::new(label).strong()).fill(theme::ACCENT),
-            )
+            .add_enabled(enabled, egui::Button::new(RichText::new(label).strong()).fill(theme::ACCENT))
             .clicked()
         {
             self.tx.emit(WindowInput::SignInRequested);
         }
         ui.add_space(4.0);
         if ui
-            .add(
-                egui::Button::new("Use a different OAuth client for the next account…")
-                    .frame(false),
-            )
-            .on_hover_text(
-                "Sign in with another Google OAuth client; accounts already signed in keep theirs",
-            )
+            .add(egui::Button::new("Use a different OAuth client for the next account…").frame(false))
+            .on_hover_text("Sign in with another Google OAuth client; accounts already signed in keep theirs")
             .clicked()
         {
             self.tx.emit(WindowInput::OAuthChangeRequested);

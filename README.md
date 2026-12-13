@@ -23,7 +23,6 @@ keeps your tokens in the system keyring and caches mail in an encrypted local da
 <a href="#features">Features</a> &nbsp;·&nbsp;
 <a href="#install">Install</a> &nbsp;·&nbsp;
 <a href="#platform-notes">Platform notes</a> &nbsp;·&nbsp;
-<a href="#rich-html-rendering-with-blitz-optional">Blitz rich view</a> &nbsp;·&nbsp;
 <a href="#credits">Credits</a> &nbsp;·&nbsp;
 <a href="SECURITY.md">Security</a>
 </p>
@@ -84,13 +83,35 @@ out deletes the key before the database.
   sanitized HTML alternative) and formatted-paste detection with a **Remove formatting** button.
 - **HTML mail:** sanitized with an allow-list, then drawn by the built-in lightweight renderer.
   Remote images stay blocked until you allow them for that message; inline `cid:` images are
-  fetched on demand. An optional [Blitz rich view](#rich-html-rendering-with-blitz-optional)
-  renders complex newsletters more faithfully.
+  fetched on demand.
 - **Offline-friendly cache:** a configurable number of recent conversations per label is shown
   instantly while the network refresh runs; old data is evicted by predicted reuse.
 - **Background mode:** closing the window can leave a tiny headless notifier running that
   shows new-mail notifications.
 - **Keyboard-driven:** Gmail-style single-key shortcuts (press `?` in the app).
+
+### Privacy: what a message can and cannot do
+
+An email is written by someone else, so everything in it is treated as hostile.
+
+- **Remote images are off by default**, per message. Until you press **Load images**, the app
+  makes no request at all, so tracking pixels never fire and the sender cannot see that you
+  opened the mail.
+- **When you do load images**, requests are restricted: HTTPS only, default port only, public
+  internet addresses only. Addresses like `localhost`, `192.168.x.x`, `10.x.x.x` or a hostname
+  whose DNS answer points inside your network are refused, on every redirect too, so a message
+  cannot make the app probe your router, printer or other machines. No cookies, no `Referer`,
+  no account credentials and a generic `User-Agent` are sent. Downloads are capped at 5 MB, SVG is
+  refused, and the image decoder has size and memory limits against "decompression bomb" files.
+- **Still visible to the sender after you allow images:** that the message was opened, when, and
+  your IP address. That is inherent to loading anything from their server; use a VPN or proxy
+  (system proxy settings are honoured) if it matters, or keep images off.
+- **Links** show their real destination on hover, open only as `http`, `https` or `mailto`, and
+  have well-known tracking parameters (`utm_*`, `fbclid`, `gclid`, `mc_eid`, …) removed first.
+  Trackers that hide the identifier in the link path cannot be cleaned.
+- **No scripts, no forms, no frames, no external stylesheets, no `<meta refresh>`**: the HTML
+  sanitizer removes them before anything is drawn, and the renderer could not run them anyway.
+- **Attachments** are never opened automatically.
 
 ### Keyboard shortcuts
 
@@ -186,35 +207,6 @@ Arch Linux users can use the `PKGBUILD` in [`packaging/`](packaging/).
 
 ---
 
-## Rich HTML rendering with Blitz (optional)
-
-The default HTML view is a small, bounded, email-safe renderer. For layout-heavy newsletters
-you can build a variant that also offers a **Rich view** button on each message, powered by
-[**Blitz**](https://github.com/DioxusLabs/blitz) (the Stylo CSS engine from Firefox/Servo, Taffy
-layout, Parley text shaping and the Vello CPU rasteriser):
-
-```bash
-cargo build --release --locked --features blitz
-```
-
-It is off by default and built for safety rather than convenience:
-
-- **Isolated.** Blitz never runs inside the mail client. Each render happens in a short-lived
-  child process (the same executable started with an internal flag) that has no account, keyring
-  or database access, and the parent enforces limits on input size, output size and wall-clock
-  time (15 s). A crash or hang in the engine costs one message's rich view, not your session.
-- **Sanitized input only.** The engine only ever sees HTML that went through the same allow-list
-  sanitizer, with images and `url(...)` values removed on top. It is given no network provider,
-  so it cannot fetch anything.
-- **A picture, not a page.** The result is a bitmap: images are not shown and links are not
-  clickable in rich view. One click returns to the standard view.
-- **Experimental.** Blitz is still in beta, so its crates are pinned to one exact, mutually
-  compatible release set (see `Cargo.toml`). Building it needs `libfontconfig1-dev` (Debian/Ubuntu)
-  or `fontconfig-devel` (Fedora) on Linux. CI builds and tests this variant in a separate,
-  non-blocking job.
-
----
-
 ## Configuration
 
 `config.toml` in the settings directory above changes only when you change something (by hand,
@@ -231,7 +223,6 @@ src/gmail/        OAuth, keyring access, Gmail API client, MIME, quota pacing, a
 src/db/           SQLCipher schema, key management, cache queries and FTS5 search
 src/mail/         MIME body parsing, HTML sanitization, bounded DOM
 src/gui/          egui interface: window, sidebar, list, conversation, compose, settings
-src/rich_render.rs  Optional Blitz renderer and its isolated child process (feature `blitz`)
 src/notifier.rs   Headless new-mail notifier
 data/             Desktop entry, AppStream metainfo, application icon
 packaging/        Arch Linux PKGBUILD
@@ -263,7 +254,6 @@ named here.
 |---|---|
 | [egui / eframe](https://github.com/emilk/egui) (Emil Ernerfeldt and contributors) | The whole user interface and window/OpenGL integration |
 | [egui-phosphor](https://github.com/amPerSAND/egui-phosphor) and [Phosphor Icons](https://phosphoricons.com) | Icon font |
-| [**Blitz**](https://github.com/DioxusLabs/blitz) (DioxusLabs), [Stylo](https://github.com/servo/stylo) (Servo), [Taffy](https://github.com/DioxusLabs/taffy), [Parley](https://github.com/linebender/parley) and [Vello](https://github.com/linebender/vello) (Linebender), [AnyRender](https://github.com/DioxusLabs/anyrender) | Optional rich HTML rendering |
 | [Rust](https://www.rust-lang.org) and the [Tokio](https://github.com/tokio-rs/tokio) async runtime | Language, toolchain, networking runtime |
 | [reqwest](https://github.com/seanmonstar/reqwest) and [rustls](https://github.com/rustls/rustls) | HTTPS client and TLS |
 | [rusqlite](https://github.com/rusqlite/rusqlite), [SQLCipher](https://github.com/sqlcipher/sqlcipher) (Zetetic) and [OpenSSL](https://www.openssl.org) | Encrypted local cache |

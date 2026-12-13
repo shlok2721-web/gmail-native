@@ -180,9 +180,9 @@ pub async fn sender_thumbnail(email: &str) -> Option<Vec<u8>> {
         .await
         .ok()
         .flatten();
-    let fresh = stored.as_ref().is_some_and(|s| {
-        jiff::Timestamp::now().as_second() - s.saved_at < SENDER_REFRESH_AFTER_SECS
-    });
+    let fresh = stored
+        .as_ref()
+        .is_some_and(|s| jiff::Timestamp::now().as_second() - s.saved_at < SENDER_REFRESH_AFTER_SECS);
     if let Some(stored) = &stored {
         if fresh || !ONLINE_LOOKUP.load(Ordering::Relaxed) {
             return Some(stored.png.clone());

@@ -56,8 +56,6 @@ pub struct ConversationView {
     thread_labels: Vec<LabelId>,
     docs: HashMap<String, Option<Rc<Doc>>>,
     photos_requested: HashSet<String>,
-    #[cfg(feature = "blitz")]
-    rich: super::rich_view::RichViews,
 }
 
 impl ConversationView {
@@ -70,8 +68,6 @@ impl ConversationView {
             thread_labels: Vec::new(),
             docs: HashMap::new(),
             photos_requested: HashSet::new(),
-            #[cfg(feature = "blitz")]
-            rich: super::rich_view::RichViews::default(),
         }
     }
 
@@ -89,8 +85,6 @@ impl ConversationView {
             ConversationInput::Clear => {
                 self.state = State::Empty;
                 self.docs.clear();
-                #[cfg(feature = "blitz")]
-                self.rich.forget_all();
             }
             ConversationInput::SetBackVisible(visible) => self.back_visible = visible,
             ConversationInput::SetLabels(labels) => self.labels = labels,
@@ -351,31 +345,20 @@ impl ConversationView {
         });
 
         if let Some(doc) = doc {
-            // With the optional Blitz renderer compiled in, a per-message toggle can replace
-            // the standard view; `false` means "draw the standard view as usual".
-            #[cfg(feature = "blitz")]
-            let rich_shown = match html {
-                Some((_, source)) => self.rich.show(ui, &message.id, source),
-                None => false,
-            };
-            #[cfg(not(feature = "blitz"))]
-            let rich_shown = false;
-
-            if !rich_shown {
-                if doc.has_remote_images && !images.message_allowed(&message.id) {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("Remote images are blocked to protect your privacy.")
-                                .small(),
-                        );
-                        if ui.small_button("Load images").clicked() {
-                            images.allow_message(&message.id);
-                        }
-                    });
-                }
-                if let Some(link) = html_view::show(ui, &doc, images, &message.id) {
-                    self.tx.emit(WindowInput::OpenUrl(link));
-                }
+            let _ = html;
+            if doc.has_remote_images && !images.message_allowed(&message.id) {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Remote images are blocked to protect your privacy.")
+                            .small(),
+                    );
+                    if ui.small_button("Load images").clicked() {
+                        images.allow_message(&message.id);
+                    }
+                });
+            }
+            if let Some(link) = html_view::show(ui, &doc, images, &message.id) {
+                self.tx.emit(WindowInput::OpenLink(link));
             }
         } else {
             let (text, _) = match &message.body {
