@@ -573,7 +573,11 @@ impl Inbox {
                 egui::Rect::from_min_size(egui::pos2(x, row.center().y - size.y / 2.0), size);
             x += size.x + GAP;
             let response = ui
-                .interact(rect, ui.id().with(("category-tab", index)), Sense::click())
+                .interact(
+                    rect,
+                    ui.scope_id().with(("category-tab", index)),
+                    Sense::click(),
+                )
                 .on_hover_cursor(CursorIcon::PointingHand);
             let hover = ui
                 .ctx()
