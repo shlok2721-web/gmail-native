@@ -15,7 +15,7 @@ use super::icons;
 use super::images::Avatars;
 use super::msg::Tx;
 use super::theme;
-use super::widgets::{icon_button, icon_toggle};
+use super::widgets::{avatar, icon_button, icon_toggle};
 
 /// How close to the end of the list (in rows) loading the next batch starts.
 const LOOKAHEAD_ROWS: f32 = 12.0;
@@ -93,6 +93,8 @@ pub struct Inbox {
     scroll_to_top: bool,
     /// Rows hold dates relative to this; refreshed once a minute.
     now: ZonedDateTime,
+    /// Senders whose photo has already been asked for, so scrolling does not ask again.
+    photos_requested: HashSet<String>,
 }
 
 impl Inbox {
@@ -115,6 +117,7 @@ impl Inbox {
             scroll_to_cursor: false,
             scroll_to_top: false,
             now: ZonedDateTime::now(),
+            photos_requested: HashSet::new(),
         }
     }
 
@@ -604,7 +607,6 @@ impl Inbox {
     }
 
     fn list(&mut self, ui: &mut Ui, avatars: &Avatars, density: Density) {
-        let _ = avatars;
         let row_height = density.row_height();
         let total = self.rows.len();
         let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
@@ -637,8 +639,15 @@ impl Inbox {
             }
             for index in range {
                 let is_cursor = self.cursor == Some(index);
+                // Ask for the sender's photo once; until it arrives (or if there is none)
+                // the row shows a coloured circle with their initial.
+                if let Some(email) = self.rows[index].thread.sender_emails.last() {
+                    if !avatars.has(email) && self.photos_requested.insert(email.clone()) {
+                        self.tx.emit(WindowInput::NeedSenderPhoto(email.clone()));
+                    }
+                }
                 let row = &mut self.rows[index];
-                let outcome = draw_row(ui, row, is_cursor, row_height, &self.now);
+                let outcome = draw_row(ui, row, is_cursor, row_height, &self.now, avatars);
                 if outcome.clicked {
                     new_cursor = Some(index);
                     open = Some(row.thread.id.clone());
@@ -691,6 +700,7 @@ fn draw_row(
     is_cursor: bool,
     height: f32,
     now: &ZonedDateTime,
+    avatars: &Avatars,
 ) -> RowOutcome {
     let mut outcome = RowOutcome {
         clicked: false,
@@ -766,6 +776,23 @@ fn draw_row(
             ThreadAction::Star
         });
     }
+
+    // The latest sender's round avatar, sized to the row: their photo when there is one,
+    // otherwise a coloured circle with an initial.
+    let sender_email = thread.sender_emails.last().map_or("", String::as_str);
+    let sender_name = thread.participants.last().map_or("", String::as_str);
+    let diameter = (height - 14.0).clamp(20.0, 40.0);
+    avatar(
+        ui2,
+        avatars,
+        if sender_email.is_empty() {
+            sender_name
+        } else {
+            sender_email
+        },
+        sender_name,
+        diameter,
+    );
 
     // Right-hand side first (date or hover actions), then the text takes the rest.
     let date_width = 92.0;

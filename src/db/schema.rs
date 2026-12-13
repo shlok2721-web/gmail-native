@@ -21,10 +21,12 @@
 //!   conversation that is already stored is never downloaded again.
 //! * Message bodies (v3) — invalidated once so cached HTML is re-fetched and sanitized
 //!   with the current email-renderer rules.
+//! * `threads.sender_emails` (v4) — the senders' addresses, so the list can show each
+//!   sender's avatar for rows that come straight from the cache.
 
 use rusqlite::Connection;
 
-pub const CURRENT_VERSION: i32 = 3;
+pub const CURRENT_VERSION: i32 = 4;
 
 /// `MIGRATIONS[0]` takes a fresh (version 0) database to version 1, and so on.
 /// Each entry runs inside one transaction (see `db::migrate`).
@@ -133,6 +135,20 @@ pub const MIGRATIONS: &[&str] = &[
     // intact. Bodies are lazily fetched again when their messages are opened.
     r#"
     UPDATE messages SET body_text = NULL, body_html = NULL;
+    "#,
+    // v3 -> v4
+    //
+    // The sender addresses behind `participants` (which holds display names only), as a JSON
+    // array of lowercased addresses. Rows from before this migration hold `[]` until the
+    // conversation is fetched again; the list then shows an initial instead of a photo.
+    //
+    // Clearing `history_id` ("unknown, fetch it once", as in v1 -> v2) is what makes that
+    // happen: a conversation whose history id is unchanged is never downloaded again, so
+    // old threads in Spam, All Mail, Sent, Drafts and so on would otherwise keep no sender
+    // addresses (and no avatars) forever. Only list metadata is refetched, once.
+    r#"
+    ALTER TABLE threads ADD COLUMN sender_emails TEXT NOT NULL DEFAULT '[]';
+    UPDATE threads SET history_id = NULL;
     "#,
 ];
 

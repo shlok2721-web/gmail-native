@@ -36,9 +36,10 @@ impl Density {
     /// Height in points of one conversation row.
     pub fn row_height(self) -> f32 {
         match self {
-            Density::Comfortable => 52.0,
-            Density::Cozy => 42.0,
-            Density::Compact => 32.0,
+            // Tall enough for a round sender avatar (see `gui::inbox::draw_row`).
+            Density::Comfortable => 58.0,
+            Density::Cozy => 48.0,
+            Density::Compact => 38.0,
         }
     }
 }
