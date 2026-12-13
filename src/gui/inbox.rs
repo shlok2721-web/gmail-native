@@ -8,16 +8,14 @@ use jiff::ZonedDateTime;
 use crate::config::Density;
 use crate::models::action::ThreadAction;
 use crate::models::label::{Category, Label, LabelEdit};
-use crate::models::thread::{
-    loaded_label, merge_refreshed, ThreadId, ThreadPage, ThreadSummary,
-};
+use crate::models::thread::{loaded_label, merge_refreshed, ThreadId, ThreadPage, ThreadSummary};
 
 use super::app::{OverlayTarget, WindowInput};
 use super::icons;
 use super::images::Avatars;
 use super::msg::Tx;
 use super::theme;
-use super::widgets::{self, icon_button, icon_toggle};
+use super::widgets::{icon_button, icon_toggle};
 
 /// How close to the end of the list (in rows) loading the next batch starts.
 const LOOKAHEAD_ROWS: f32 = 12.0;
@@ -146,7 +144,11 @@ impl Inbox {
             .collect();
         self.cursor = cursor_id
             .and_then(|id| self.rows.iter().position(|r| r.thread.id == id))
-            .or(if self.rows.is_empty() { None } else { self.cursor.map(|c| c.min(self.rows.len() - 1)) });
+            .or(if self.rows.is_empty() {
+                None
+            } else {
+                self.cursor.map(|c| c.min(self.rows.len() - 1))
+            });
     }
 
     fn cursor_id(&self) -> Option<ThreadId> {
@@ -445,7 +447,12 @@ impl Inbox {
             if selected > 0 {
                 ui.label(format!("{selected} selected"));
                 let ids = self.selected_ids();
-                let bulk = |ui: &mut Ui, icon: &str, tip: &str, action: ThreadAction, tx: &Tx, ids: &Vec<ThreadId>| {
+                let bulk = |ui: &mut Ui,
+                            icon: &str,
+                            tip: &str,
+                            action: ThreadAction,
+                            tx: &Tx,
+                            ids: &Vec<ThreadId>| {
                     if icon_button(ui, icon, tip).clicked() {
                         tx.emit(WindowInput::Action {
                             ids: ids.clone(),
@@ -453,11 +460,46 @@ impl Inbox {
                         });
                     }
                 };
-                bulk(ui, icons::ARCHIVE, "Archive", ThreadAction::Archive, &self.tx, &ids);
-                bulk(ui, icons::TRASH, "Move to Trash", ThreadAction::Trash, &self.tx, &ids);
-                bulk(ui, icons::WARNING_OCTAGON, "Report spam", ThreadAction::ReportSpam, &self.tx, &ids);
-                bulk(ui, icons::ENVELOPE_SIMPLE_OPEN, "Mark as read", ThreadAction::MarkRead, &self.tx, &ids);
-                bulk(ui, icons::ENVELOPE_SIMPLE, "Mark as unread", ThreadAction::MarkUnread, &self.tx, &ids);
+                bulk(
+                    ui,
+                    icons::ARCHIVE,
+                    "Archive",
+                    ThreadAction::Archive,
+                    &self.tx,
+                    &ids,
+                );
+                bulk(
+                    ui,
+                    icons::TRASH,
+                    "Move to Trash",
+                    ThreadAction::Trash,
+                    &self.tx,
+                    &ids,
+                );
+                bulk(
+                    ui,
+                    icons::WARNING_OCTAGON,
+                    "Report spam",
+                    ThreadAction::ReportSpam,
+                    &self.tx,
+                    &ids,
+                );
+                bulk(
+                    ui,
+                    icons::ENVELOPE_SIMPLE_OPEN,
+                    "Mark as read",
+                    ThreadAction::MarkRead,
+                    &self.tx,
+                    &ids,
+                );
+                bulk(
+                    ui,
+                    icons::ENVELOPE_SIMPLE,
+                    "Mark as unread",
+                    ThreadAction::MarkUnread,
+                    &self.tx,
+                    &ids,
+                );
                 if icon_button(ui, icons::CLOCK, "Snooze").clicked() {
                     self.out(WindowInput::OpenSnooze(OverlayTarget::Threads(ids.clone())));
                 }
@@ -506,11 +548,9 @@ impl Inbox {
                 FontId::proportional(22.0),
                 icon_color,
             );
-            let title = ui.painter().layout_no_wrap(
-                category.title().to_owned(),
-                title_font,
-                title_color,
-            );
+            let title =
+                ui.painter()
+                    .layout_no_wrap(category.title().to_owned(), title_font, title_color);
             let size = Vec2::new(
                 icon.size().x + ICON_GAP + title.size().x + PAD.x * 2.0,
                 icon.size().y.max(title.size().y) + PAD.y * 2.0,
@@ -518,24 +558,19 @@ impl Inbox {
             tabs.push((*category, active, icon, title, size));
         }
         let count = tabs.len() as f32;
-        let total_width = tabs.iter().map(|t| t.4.x).sum::<f32>()
-            + GAP * (count - 1.0).max(0.0);
+        let total_width = tabs.iter().map(|t| t.4.x).sum::<f32>() + GAP * (count - 1.0).max(0.0);
         let row_height = tabs.iter().map(|t| t.4.y).fold(0.0, f32::max);
 
         ui.add_space(GLOW_MARGIN - 4.0);
-        let (row, _) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width(), row_height),
-            Sense::hover(),
-        );
+        let (row, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), row_height), Sense::hover());
         let mut x = row.center().x - total_width / 2.0;
         // Never start left of the row when the window is narrower than the tabs.
         x = x.max(row.left());
 
         for (index, (category, active, icon, title, size)) in tabs.into_iter().enumerate() {
-            let rect = egui::Rect::from_min_size(
-                egui::pos2(x, row.center().y - size.y / 2.0),
-                size,
-            );
+            let rect =
+                egui::Rect::from_min_size(egui::pos2(x, row.center().y - size.y / 2.0), size);
             x += size.x + GAP;
             let response = ui
                 .interact(rect, ui.id().with(("category-tab", index)), Sense::click())
@@ -564,10 +599,7 @@ impl Inbox {
                 );
             }
             let painter = ui.painter();
-            let icon_pos = egui::pos2(
-                rect.left() + PAD.x,
-                rect.center().y - icon.size().y / 2.0,
-            );
+            let icon_pos = egui::pos2(rect.left() + PAD.x, rect.center().y - icon.size().y / 2.0);
             let title_pos = egui::pos2(
                 icon_pos.x + icon.size().x + ICON_GAP,
                 rect.center().y - title.size().y / 2.0,
@@ -650,11 +682,7 @@ impl Inbox {
 
         // Infinite scroll: ask for more when the end is within sight.
         let rows_left = total.saturating_sub(visible_end) as f32;
-        if self.has_more
-            && !self.loading_more
-            && !self.asked_more
-            && rows_left < LOOKAHEAD_ROWS
-        {
+        if self.has_more && !self.loading_more && !self.asked_more && rows_left < LOOKAHEAD_ROWS {
             self.loading_more = true;
             self.asked_more = true;
             self.out(WindowInput::LoadMore);
@@ -770,9 +798,17 @@ fn draw_row(
     let mut line = egui::text::LayoutJob::default();
     let strong = visuals.strong_text_color();
     let weak = visuals.weak_text_color();
-    let subject_color = if thread.unread { strong } else { visuals.text_color() };
+    let subject_color = if thread.unread {
+        strong
+    } else {
+        visuals.text_color()
+    };
     line.append(
-        if thread.subject.is_empty() { "(no subject)" } else { &thread.subject },
+        if thread.subject.is_empty() {
+            "(no subject)"
+        } else {
+            &thread.subject
+        },
         0.0,
         egui::TextFormat {
             color: subject_color,
@@ -800,10 +836,22 @@ fn draw_row(
 
     ui2.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if hovered {
-            let read_tip = if thread.unread { "Mark as read" } else { "Mark as unread" };
-            let read_icon = if thread.unread { icons::ENVELOPE_SIMPLE_OPEN } else { icons::ENVELOPE_SIMPLE };
+            let read_tip = if thread.unread {
+                "Mark as read"
+            } else {
+                "Mark as unread"
+            };
+            let read_icon = if thread.unread {
+                icons::ENVELOPE_SIMPLE_OPEN
+            } else {
+                icons::ENVELOPE_SIMPLE
+            };
             if icon_button(ui, read_icon, read_tip).clicked() {
-                outcome.action = Some(if thread.unread { ThreadAction::MarkRead } else { ThreadAction::MarkUnread });
+                outcome.action = Some(if thread.unread {
+                    ThreadAction::MarkRead
+                } else {
+                    ThreadAction::MarkUnread
+                });
             }
             if icon_button(ui, icons::CLOCK, "Snooze").clicked() {
                 outcome.snooze = true;

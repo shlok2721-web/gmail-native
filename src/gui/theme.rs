@@ -234,7 +234,10 @@ pub fn install(ctx: &Context) {
                 widget.corner_radius = 8.0.into();
             }
             style.visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-            apply_palette(style, &palette::palette_for(matches!(theme, egui::Theme::Dark)));
+            apply_palette(
+                style,
+                &palette::palette_for(matches!(theme, egui::Theme::Dark)),
+            );
             // Smooth, quick transitions so hover/selection states fade instead of snapping,
             // which is a big part of what makes an immediate-mode UI feel "native".
             style.animation_time = 0.12;
@@ -246,7 +249,9 @@ pub fn install(ctx: &Context) {
 /// but with generous margins instead of egui's default 8px so content never touches the
 /// window edge.
 pub fn panel_frame(style: &egui::Style, margin: egui::Margin) -> egui::Frame {
-    egui::Frame::new().inner_margin(margin).fill(style.visuals.panel_fill)
+    egui::Frame::new()
+        .inner_margin(margin)
+        .fill(style.visuals.panel_fill)
 }
 
 /// Appends a few widely installed OS fonts after egui's own, only if they exist, so

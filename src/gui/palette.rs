@@ -79,7 +79,9 @@ impl<'de> Deserialize<'de> for Hex {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
         Hex::parse(&text).ok_or_else(|| {
-            D::Error::custom(format!("invalid colour {text:?}, expected #rrggbb or #rrggbbaa"))
+            D::Error::custom(format!(
+                "invalid colour {text:?}, expected #rrggbb or #rrggbbaa"
+            ))
         })
     }
 }
