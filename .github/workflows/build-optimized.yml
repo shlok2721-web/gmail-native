@@ -69,7 +69,7 @@ jobs:
       # The [skip ci] marker stops the resulting commit from starting another build.
       - name: Commit automatic fixes
         if: ${{ !cancelled() && github.event_name != 'pull_request' && github.actor != 'dependabot[bot]' && github.ref_type == 'branch' }}
-        uses: stefanzweifel/git-auto-commit-action@b863ae1933cb653a53c021fe36dbb774e1fb9403 # v5.2.0
+        uses: stefanzweifel/git-auto-commit-action@ba8f12b1ba51822476f48735ae8e6308bd9f8be6 # v7.3.1
         with:
           commit_message: "ci: apply rustfmt/clippy fixes and sync Cargo.lock [skip ci]"
           file_pattern: "**/*.rs Cargo.lock"
