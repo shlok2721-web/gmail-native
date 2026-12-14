@@ -80,10 +80,7 @@ async fn run_loop() {
                     tracing::warn!("the credential store stayed unavailable; giving up");
                     return;
                 };
-                tracing::info!(
-                    seconds = delay.as_secs(),
-                    "credential store not ready; waiting"
-                );
+                tracing::info!(seconds = delay.as_secs(), "credential store not ready; waiting");
                 tokio::time::sleep(*delay).await;
                 // A window may have opened meanwhile; it does the job itself.
                 if ipc::gui_is_running() {
