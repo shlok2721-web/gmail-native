@@ -57,6 +57,10 @@ const ALLOWED_TAGS: &[&str] = &[
 
 /// Returns HTML with a deliberately small, email-oriented subset of markup.
 pub fn sanitize(raw: &str) -> String {
+    sanitize_inner(raw)
+}
+
+fn sanitize_inner(raw: &str) -> String {
     if raw.is_empty() || raw.len() > MAX_HTML_BYTES {
         return String::new();
     }
@@ -94,7 +98,7 @@ pub fn sanitize(raw: &str) -> String {
         "color",
         "background-color",
         // Email clients commonly use the solid-colour `background` shorthand on table
-        // cells. The renderer accepts it only when its entire value is a single colour.
+        // cells. It is accepted only when its entire value is a single colour (see below).
         "background",
         "padding",
         "padding-top",

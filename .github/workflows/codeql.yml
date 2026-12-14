@@ -39,18 +39,6 @@ jobs:
           languages: rust
           build-mode: none
 
-      - name: Install GTK and build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
-            build-essential \
-            perl \
-            make \
-            pkg-config \
-            libgtk-4-dev \
-            libadwaita-1-dev \
-            libdbus-1-dev
-
       - name: Install Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable as of 2026-11-29; dtolnay/rust-toolchain has no version tags, so Dependabot/Renovate (configured for github-actions) must refresh this SHA to track new stable Rust releases
 

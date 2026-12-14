@@ -69,7 +69,7 @@ pub struct NotifySettings {
     /// Senders to never notify about: each entry is either a full address
     /// ("newsletter@example.com") or, prefixed with `@`, a whole domain ("@example.com").
     /// Matching is case-insensitive. Applied by both the GUI's own notification check and
-    /// the background notifier (`gmail-native-notifier`), so it behaves the same either way.
+    /// the background notifier (`gmail-native --background`), so it behaves the same either way.
     pub blacklist: Vec<String>,
 }
 
@@ -289,7 +289,9 @@ mod tests {
         // A whole-domain entry blocks it too, case-insensitively.
         assert!(new_arrivals(&known, &threads, &["@EXAMPLE.com".to_owned()]).is_empty());
         // An unrelated entry does not.
-        assert!(!new_arrivals(&known, &threads, &["someoneelse@example.com".to_owned()]).is_empty());
+        assert!(
+            !new_arrivals(&known, &threads, &["someoneelse@example.com".to_owned()]).is_empty()
+        );
     }
 
     #[test]

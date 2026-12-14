@@ -144,13 +144,16 @@ fn collect_garbage(conn: &Connection) -> rusqlite::Result<()> {
 
 fn upsert_thread(conn: &Connection, thread: &ThreadSummary, now: i64) -> rusqlite::Result<()> {
     let participants = serde_json::to_string(&thread.participants).unwrap_or_else(|_| "[]".into());
+    let sender_emails =
+        serde_json::to_string(&thread.sender_emails).unwrap_or_else(|_| "[]".into());
     let label_ids: Vec<&str> = thread.label_ids.iter().map(LabelId::as_str).collect();
     let label_ids = serde_json::to_string(&label_ids).unwrap_or_else(|_| "[]".into());
     conn.execute(
         "INSERT INTO threads
             (id, subject, snippet, participants, last_message_at, message_count,
-             unread, starred, label_ids, snoozed_until, cached_at, has_attachment)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             unread, starred, label_ids, snoozed_until, cached_at, has_attachment,
+             sender_emails)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(id) DO UPDATE SET
             subject = excluded.subject,
             snippet = excluded.snippet,
@@ -162,7 +165,8 @@ fn upsert_thread(conn: &Connection, thread: &ThreadSummary, now: i64) -> rusqlit
             label_ids = excluded.label_ids,
             snoozed_until = excluded.snoozed_until,
             cached_at = excluded.cached_at,
-            has_attachment = excluded.has_attachment",
+            has_attachment = excluded.has_attachment,
+            sender_emails = excluded.sender_emails",
         params![
             thread.id.as_str(),
             thread.subject,
@@ -176,6 +180,7 @@ fn upsert_thread(conn: &Connection, thread: &ThreadSummary, now: i64) -> rusqlit
             thread.snoozed_until.map(to_secs),
             now,
             thread.has_attachment as i64,
+            sender_emails,
         ],
     )?;
     Ok(())
@@ -518,7 +523,8 @@ pub fn touch_messages(conn: &Connection, ids: &[String]) -> Result<()> {
 pub fn cached_page(conn: &Connection, view_key: &str, limit: u32) -> Result<ThreadPage> {
     let mut stmt = conn.prepare(
         "SELECT t.id, t.subject, t.snippet, t.participants, t.last_message_at, t.message_count,
-                t.unread, t.starred, t.label_ids, t.snoozed_until, t.has_attachment
+                t.unread, t.starred, t.label_ids, t.snoozed_until, t.has_attachment,
+                t.sender_emails
          FROM cached_threads c JOIN threads t ON t.id = c.thread_id
          WHERE c.view_key = ?1
          ORDER BY c.rank ASC
@@ -542,14 +548,13 @@ fn row_to_summary(row: &rusqlite::Row) -> rusqlite::Result<ThreadSummary> {
     let participants: String = row.get(3)?;
     let label_ids: String = row.get(8)?;
     let snoozed_until: Option<i64> = row.get(9)?;
+    let sender_emails: String = row.get(11)?;
     Ok(ThreadSummary {
         id: ThreadId::new(row.get::<_, String>(0)?),
         subject: row.get(1)?,
         snippet: row.get(2)?,
         participants: serde_json::from_str(&participants).unwrap_or_default(),
-        // Not persisted (see the field's doc comment in `models::thread`): blacklist
-        // checks never run against a row read back through this path.
-        sender_emails: Vec::new(),
+        sender_emails: serde_json::from_str(&sender_emails).unwrap_or_default(),
         last_message_at: from_secs(row.get(4)?),
         message_count: row.get(5)?,
         unread: row.get::<_, i64>(6)? != 0,

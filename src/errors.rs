@@ -90,7 +90,7 @@ impl AppError {
             AppError::Decode => "Gmail sent a response this app could not read.".to_owned(),
             AppError::Draft(error) => error.to_string(),
             AppError::Keyring(message) => {
-                format!("Couldn't use the system keyring (Secret Service): {message}")
+                format!("Couldn't use the system credential store: {message}")
             }
             AppError::Db(_) => {
                 "Couldn't read or write the local message cache. Mail still works over the \

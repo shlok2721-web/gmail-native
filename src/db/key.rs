@@ -1,5 +1,5 @@
 //! The SQLCipher database key: 32 random bytes, generated once per account, stored in
-//! the desktop Secret Service (same mechanism as the refresh token in
+//! the system credential store (same mechanism as the refresh token in
 //! `gmail::token_store`, but a different keyring entry so the two are deleted and
 //! rotated independently). The key itself never touches disk outside the keyring and
 //! is never logged; only its presence/absence is.
@@ -23,8 +23,8 @@ fn from_keyring(error: crate::secret_store::Error) -> AppError {
     match error {
         crate::secret_store::Error::NoStorageAccess(_)
         | crate::secret_store::Error::PlatformFailure(_) => AppError::Keyring(
-            "the Secret Service could not be reached. Make sure GNOME Keyring (or KWallet) \
-                 is running and unlocked, then try again."
+            "the system credential store could not be reached. On Linux make sure a Secret Service \
+                 provider (GNOME Keyring, KWallet, KeePassXC...) is running and unlocked, then try again."
                 .to_owned(),
         ),
         other => keyring_error(other),

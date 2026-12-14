@@ -2,10 +2,11 @@
 //!
 //! One small JSON file in the user's data directory, written atomically (temp file +
 //! rename) with owner-only permissions, and removed at sign-out. The path is passed in
-//! so this module stays free of GTK and can be tested with a temporary directory.
+//! so this module can be tested with a temporary directory.
 
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
@@ -49,28 +50,42 @@ pub fn save_snoozes(path: &Path, store: &SnoozeStore) -> std::io::Result<()> {
 /// Unix permissions simply keeps what it has.
 pub fn ensure_private_dir(dir: &Path) {
     let _ = fs::create_dir_all(dir);
-    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    set_mode(dir, 0o700);
+}
+
+/// Owner-only permissions where the platform has Unix modes. On Windows the per-user profile
+/// directories these files live in are already private to the account, so this is a no-op.
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+}
+
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: u32) {}
+
+/// Opens `path` for writing (create + truncate), owner-only where the platform supports it.
+fn open_private(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    options.open(path)
 }
 
 /// Makes an existing file owner-read/write only.
 pub fn restrict_file(path: &Path) {
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    set_mode(path, 0o600);
 }
 
 /// Atomic (temp file + rename) write with owner-only permissions.
 pub fn write_private(path: &Path, json: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        set_mode(dir, 0o700);
     }
     let tmp = path.with_extension("json.tmp");
     {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut file = open_private(&tmp)?;
         file.write_all(json.as_bytes())?;
         file.sync_all()?;
     }
@@ -79,12 +94,7 @@ pub fn write_private(path: &Path, json: &str) -> std::io::Result<()> {
 
 /// Writes a downloaded attachment where the user chose (owner-only, like every file here).
 pub fn write_download(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut file = open_private(path)?;
     file.write_all(data)?;
     file.sync_all()
 }
@@ -113,6 +123,7 @@ mod tests {
         let mut c = Contacts::new("me@example.com");
         c.observe(&Address::parse("Ann <ann@example.org>").unwrap(), &[], 1);
         save(&path, &c).unwrap();
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
@@ -130,6 +141,7 @@ mod tests {
         let mut store = SnoozeStore::new("me@example.com");
         store.snooze("abc123", 1_800_000_000);
         save_snoozes(&path, &store).unwrap();
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
@@ -148,6 +160,7 @@ mod tests {
         let target = path.with_file_name("a.bin");
         write_download(&target, b"abc").unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"abc");
+        #[cfg(unix)]
         assert_eq!(
             fs::metadata(&target).unwrap().permissions().mode() & 0o777,
             0o600

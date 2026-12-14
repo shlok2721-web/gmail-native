@@ -32,13 +32,11 @@ impl fmt::Display for ThreadId {
 pub struct ThreadSummary {
     pub id: ThreadId,
     pub participants: Vec<String>,
-    /// Lowercased, unique sender addresses of this thread's messages (unlike
-    /// `participants`, which holds display names) — used only for notification
-    /// blacklist matching (`models::notify::is_blacklisted`). Not persisted in the
-    /// local cache (`db::cache`), so a row read back from a stale cache entry has this
-    /// empty; that is fine, since blacklist checks only ever run on freshly fetched
-    /// summaries (see `crate::sync` / the notifier's own poll, neither of which reads
-    /// this field from the cache).
+    /// Lowercased, unique sender addresses of this thread's messages, in the same order as
+    /// `participants` (which holds display names). Used for the sender avatar in the list
+    /// and for notification blacklist matching (`models::notify::is_blacklisted`). Persisted
+    /// in the local cache since schema v4; rows cached before that hold none until the
+    /// conversation is fetched again.
     pub sender_emails: Vec<String>,
     pub subject: String,
     pub snippet: String,

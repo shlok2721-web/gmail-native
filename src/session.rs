@@ -149,7 +149,7 @@ pub async fn restore(oauth: OAuthClient, email: &str) -> Result<Session> {
 }
 
 /// Removes the account's key before its encrypted cache file. If the file deletion is
-/// interrupted, the remaining bytes are ciphertext with no key stored in Secret Service.
+/// interrupted, the remaining bytes are ciphertext with no key stored in the credential store.
 async fn wipe_cache_for_account(email: &str) {
     if let Err(error) = db_key::delete(email).await {
         tracing::warn!(%error, "could not delete the stored cache key");

@@ -43,13 +43,13 @@ pub struct Computed {
     pub italic: bool,
     pub underline: bool,
     pub strike: bool,
-    /// Relative to the surrounding GTK widget's font size (14px is 1.0).
+    /// Relative to the surrounding body text size (1.0 = the normal size).
     pub size_mul: f32,
     pub align: Option<String>,
     pub mono: bool,
-    /// A small system-font allow-list keeps Pango markup safe and predictable.
+    /// A small system-font allow-list keeps rendering safe and predictable.
     pub font_family: Option<String>,
-    /// CSS box-model spacing, bounded before it reaches GTK widget allocation.
+    /// CSS box-model spacing, bounded before it reaches layout.
     pub padding: Edges,
     pub margin: Edges,
 }
@@ -119,29 +119,6 @@ impl Computed {
             }
         }
         next
-    }
-
-    pub fn pango_size(&self) -> Option<&'static str> {
-        let size = if self.size_mul == 0.0 {
-            1.0
-        } else {
-            self.size_mul.clamp(0.5, 2.5)
-        };
-        Some(if size <= 0.6 {
-            "xx-small"
-        } else if size <= 0.78 {
-            "x-small"
-        } else if size <= 0.92 {
-            "small"
-        } else if size <= 1.1 {
-            return None;
-        } else if size <= 1.3 {
-            "large"
-        } else if size <= 1.6 {
-            "x-large"
-        } else {
-            "xx-large"
-        })
     }
 }
 
@@ -459,7 +436,7 @@ fn parse_rgb_function<'i, 't>(
         .map(|(value, _)| value.clamp(0.0, 1.0))
         .unwrap_or(1.0);
 
-    // Pango markup in this renderer stores opaque #RRGGBB values. Do not silently turn a
+    // The renderer stores opaque #RRGGBB values. Do not silently turn a
     // translucent email colour into an opaque one; leave it inherited / on the paper base.
     if alpha < 0.999_999 {
         return Err(input.new_custom_error(()));
@@ -471,7 +448,7 @@ fn parse_rgb_function<'i, 't>(
     Ok(Some(format!("#{red:02x}{green:02x}{blue:02x}")))
 }
 
-/// Parses one CSS colour and returns a canonical, Pango-safe `#rrggbb` value.
+/// Parses one CSS colour and returns a canonical `#rrggbb` value.
 /// Transparent colours return `None` so they reveal the native paper background.
 pub fn parse_color(raw: &str) -> Option<String> {
     if raw.len() > 128 {
