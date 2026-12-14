@@ -171,7 +171,11 @@ fn preferred_box(body: &BoxBlock) -> f32 {
         return 0.0;
     }
     let padding = body.padding.left + body.padding.right + body.margin.left + body.margin.right;
-    body.children.iter().map(preferred_block).fold(0.0, f32::max) + padding
+    body.children
+        .iter()
+        .map(preferred_block)
+        .fold(0.0, f32::max)
+        + padding
 }
 
 /// What each column would like, from the cells that sit in exactly that column.

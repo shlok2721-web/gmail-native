@@ -542,7 +542,9 @@ fn about(ui: &mut Ui) {
     ui.add_space(8.0);
     ui.separator();
     ui.label(RichText::new("Licence").strong());
-    ui.label("PolyForm Noncommercial 1.0.0. See the LICENSE file in the project for the full text.");
+    ui.label(
+        "PolyForm Noncommercial 1.0.0. See the LICENSE file in the project for the full text.",
+    );
 }
 
 /// A link that opens in the default browser (only ever `https`, through `platform::open_uri`).

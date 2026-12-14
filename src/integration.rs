@@ -58,12 +58,10 @@ pub fn register_now() -> io::Result<bool> {
 pub fn ensure_registered() {
     let spawned = std::thread::Builder::new()
         .name("gmail-native-integration".into())
-        .spawn(|| {
-            match register_now() {
-                Ok(true) => tracing::info!("registered the application entry and icon"),
-                Ok(false) => tracing::debug!("application entry already up to date"),
-                Err(error) => tracing::warn!(%error, "could not register the application entry"),
-            }
+        .spawn(|| match register_now() {
+            Ok(true) => tracing::info!("registered the application entry and icon"),
+            Ok(false) => tracing::debug!("application entry already up to date"),
+            Err(error) => tracing::warn!(%error, "could not register the application entry"),
         });
     if let Err(error) = spawned {
         tracing::warn!(%error, "could not start the integration thread");
@@ -281,7 +279,10 @@ fn system_entry_exists() -> bool {
         .filter(|dir| !dir.is_empty())
         .map(std::path::PathBuf::from)
         .filter(|dir| Some(dir) != user.as_ref())
-        .any(|dir| dir.join(format!("applications/{}.desktop", crate::APP_ID)).is_file())
+        .any(|dir| {
+            dir.join(format!("applications/{}.desktop", crate::APP_ID))
+                .is_file()
+        })
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -459,17 +460,9 @@ fn register_platform(exe: &Path) -> io::Result<bool> {
     let lnk = programs.join(format!("{}.lnk", crate::APP_NAME));
     let stamp = dir.join("integration.stamp");
     let want = format!("{}\n{exe_line}", env!("CARGO_PKG_VERSION"));
-    if icon_changed
-        || !lnk.is_file()
-        || !fs::read_to_string(&stamp).is_ok_and(|text| text == want)
+    if icon_changed || !lnk.is_file() || !fs::read_to_string(&stamp).is_ok_and(|text| text == want)
     {
-        make_shortcut(
-            &lnk,
-            exe,
-            "",
-            &ico,
-            "A small, private, native Gmail client",
-        )?;
+        make_shortcut(&lnk, exe, "", &ico, "A small, private, native Gmail client")?;
         fs::write(&stamp, want)?;
         changed = true;
     }
@@ -479,8 +472,7 @@ fn register_platform(exe: &Path) -> io::Result<bool> {
         .join("Startup")
         .join(format!("{} notifier.lnk", crate::APP_NAME));
     let startup_stamp = dir.join("autostart.stamp");
-    let startup_current =
-        fs::read_to_string(&startup_stamp).is_ok_and(|text| text == exe_line);
+    let startup_current = fs::read_to_string(&startup_stamp).is_ok_and(|text| text == exe_line);
     if autostart_wanted(startup_lnk.is_file()) && (!startup_lnk.is_file() || !startup_current) {
         make_shortcut(
             &startup_lnk,
@@ -541,11 +533,10 @@ fn register_platform(exe: &Path) -> io::Result<bool> {
         changed |= write_if_changed(&launcher_path, launcher.as_bytes())?;
         fs::set_permissions(&launcher_path, fs::Permissions::from_mode(0o755))?;
 
-        let chunks: Vec<([u8; 4], Vec<u8>)> =
-            [(*b"ic07", 128), (*b"ic08", 256), (*b"ic09", 512)]
-                .into_iter()
-                .filter_map(|(kind, px)| icon_png(px).map(|png| (kind, png)))
-                .collect();
+        let chunks: Vec<([u8; 4], Vec<u8>)> = [(*b"ic07", 128), (*b"ic08", 256), (*b"ic09", 512)]
+            .into_iter()
+            .filter_map(|(kind, px)| icon_png(px).map(|png| (kind, png)))
+            .collect();
         changed |= write_if_changed(
             &contents.join("Resources/AppIcon.icns"),
             &icns_from_pngs(&chunks),
