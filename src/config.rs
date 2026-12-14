@@ -143,7 +143,7 @@ pub struct SyncSettings {
     /// How often (seconds) the app asks Gmail whether anything changed. Read once at
     /// start-up, so a change in Settings applies after a restart.
     pub poll_interval_seconds: u32,
-    /// How often (seconds) the background notifier (`gmail-native-notifier`, running while
+    /// How often (seconds) the background notifier (`gmail-native --background`, running while
     /// the window is closed) checks for new mail. Minimum 2 s, default 5 s. The notifier
     /// re-reads it on every check, so a change applies without a restart.
     pub background_poll_interval_seconds: u32,
@@ -287,7 +287,9 @@ pub struct Config {
     /// process (see `crate::ipc`) — instead of quitting, so notifications keep working
     /// with far less memory than staying resident hidden would cost. Snoozed
     /// conversations only resurface while the window itself is open. Quit from the
-    /// account menu or with Ctrl+Q to skip the background helper entirely.
+    /// account menu or with Ctrl+Q to skip the background helper entirely. The same helper is
+    /// also started when you log in (see `crate::integration`); turning this off makes it
+    /// exit immediately instead.
     pub background: bool,
 }
 
@@ -308,7 +310,9 @@ impl Default for Config {
             inbox: InboxSettings::default(),
             notifications: NotifySettings::default(),
             sync: SyncSettings::default(),
-            background: false,
+            // On by default: the notifier is started at login (see `integration`) and when
+            // the window closes, so new mail is announced without any setup.
+            background: true,
         }
     }
 }

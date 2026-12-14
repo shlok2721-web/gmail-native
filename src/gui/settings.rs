@@ -38,6 +38,7 @@ enum Tab {
     General,
     Notifications,
     Labels,
+    About,
 }
 
 pub struct SettingsWindow {
@@ -159,6 +160,7 @@ impl SettingsWindow {
                     ui.selectable_value(&mut self.tab, Tab::General, "General");
                     ui.selectable_value(&mut self.tab, Tab::Notifications, "Notifications");
                     ui.selectable_value(&mut self.tab, Tab::Labels, "Labels");
+                    ui.selectable_value(&mut self.tab, Tab::About, "About");
                 });
                 ui.separator();
                 egui::ScrollArea::vertical()
@@ -167,6 +169,7 @@ impl SettingsWindow {
                         Tab::General => self.general(ui, config),
                         Tab::Notifications => self.notifications(ui, config),
                         Tab::Labels => self.labels_tab(ui),
+                        Tab::About => about(ui),
                     });
             });
         self.open = open;
@@ -408,10 +411,11 @@ impl SettingsWindow {
         ui.label(RichText::new("Background").strong());
         if let Some(on) = switch(
             ui,
-            "Keep checking for mail when the window is closed",
+            "Keep checking for mail in the background (also after you log in)",
             Some(
-                "Closing the window hands off to the same program running without any window \
-                 (very low memory). It keeps checking for mail and shows notifications; click one \
+                "Closing the window, and logging in to your computer, start the same program \
+                 running without any window (very low memory). It keeps checking for mail and \
+                 shows notifications; click one \
                  to reopen the app at that message (Linux). Snoozed conversations only come back \
                  while the app itself is open. Quit from the account menu or with Ctrl+Q to skip \
                  the helper entirely.",
@@ -498,6 +502,54 @@ impl SettingsWindow {
                     });
                 }
             });
+        }
+    }
+}
+
+/// Settings -> About: what this is, which version, and where to find the project.
+fn about(ui: &mut Ui) {
+    ui.add_space(4.0);
+    ui.label(RichText::new(crate::APP_NAME).heading().strong());
+    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+    ui.add_space(6.0);
+    ui.label(
+        "A small, private, native Gmail client. Sign-in happens once in your own browser; \
+         after that the app talks to the Gmail API directly and draws your mail itself.",
+    );
+    ui.add_space(8.0);
+    ui.separator();
+
+    ui.label(RichText::new("Project").strong());
+    open_link(ui, "GitHub page", crate::REPOSITORY_URL);
+    open_link(
+        ui,
+        "Report a problem or suggest something",
+        &format!("{}/issues", crate::REPOSITORY_URL),
+    );
+    open_link(
+        ui,
+        "Security policy",
+        &format!("{}/security/policy", crate::REPOSITORY_URL),
+    );
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(crate::REPOSITORY_URL)
+            .small()
+            .weak()
+            .monospace(),
+    );
+
+    ui.add_space(8.0);
+    ui.separator();
+    ui.label(RichText::new("Licence").strong());
+    ui.label("PolyForm Noncommercial 1.0.0. See the LICENSE file in the project for the full text.");
+}
+
+/// A link that opens in the default browser (only ever `https`, through `platform::open_uri`).
+fn open_link(ui: &mut Ui, text: &str, url: &str) {
+    if ui.link(text).on_hover_text(url).clicked() {
+        if let Err(error) = crate::platform::open_uri(url) {
+            tracing::warn!(%error, "could not open the link");
         }
     }
 }

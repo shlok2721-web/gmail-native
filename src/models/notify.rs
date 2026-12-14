@@ -69,7 +69,7 @@ pub struct NotifySettings {
     /// Senders to never notify about: each entry is either a full address
     /// ("newsletter@example.com") or, prefixed with `@`, a whole domain ("@example.com").
     /// Matching is case-insensitive. Applied by both the GUI's own notification check and
-    /// the background notifier (`gmail-native-notifier`), so it behaves the same either way.
+    /// the background notifier (`gmail-native --background`), so it behaves the same either way.
     pub blacklist: Vec<String>,
 }
 

@@ -195,7 +195,7 @@ pub struct Window {
     /// Conversations already announced; `None` until the first check (the baseline).
     notify_known: Option<HashSet<String>>,
     /// Shared with the key handler, which only acts while a mailbox is on screen.
-    /// Shared with the close handler: on close, hand off to `gmail-native-notifier`
+    /// Shared with the close handler: on close, hand off to `gmail-native --background`
     /// (see `crate::ipc`) and fully quit, instead of just staying resident and hidden.
     /// Set from `crate::ipc::take_pending_open` at start-up when the window is not
     /// ready yet (`self.session` is still `None`); replayed once sign-in finishes.

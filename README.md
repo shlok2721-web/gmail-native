@@ -195,12 +195,32 @@ Arch Linux users can use the `PKGBUILD` in [`packaging/`](packaging/).
 | Encrypted cache | `~/.local/share/gmail-native/` | `%APPDATA%\gmail-native\` | `~/Library/Application Support/gmail-native/` |
 | Notifications | Any `org.freedesktop.Notifications` daemon | Windows toast | Notification Center |
 | File dialogs | `xdg-desktop-portal` | Native | Native |
+| App entry and icon (created by the app itself) | `~/.local/share/applications/` + `~/.local/share/icons/hicolor/` | Start Menu shortcut `Gmail Native` | `~/Applications/Gmail Native.app` |
 
 - **Linux:** the binary links only glibc, so it runs on any mainstream distribution from the
   last few years (Debian 12+, Ubuntu 22.04+, Fedora, Arch, openSUSE, …).
   Minimal window managers need a Secret Service provider running (for example
   `keepassxc`, `gnome-keyring` or `kwalletd`) and, for the attachment "Save as" dialog, an
   `xdg-desktop-portal` backend. Fonts are found wherever your distribution keeps them.
+- **App entry and icon:** you do not need an installer for the app to appear in your menus.
+  Every time the window starts, the app checks that it has an entry and an icon on your desktop
+  and creates or repairs them (for example after you move the binary). It only writes inside your
+  own profile, needs no administrator rights, and leaves things alone when a distribution package
+  already installed a system-wide entry, or inside Flatpak and Snap. Set
+  `GMAIL_NATIVE_NO_INTEGRATION=1` to turn it off. Remove the entry again by deleting the files
+  listed in the table above.
+- **Installing registers everything:** there is only one binary; the notifier is the same
+  program run as `gmail-native --background`, so it is always installed together with the app.
+  `install.sh`, `install.ps1` and the Arch package also create its login entry straight away
+  (`gmail-native --register`, which opens no window), so it starts at the next login even if you
+  never open the app first.
+- **Notifications after a reboot:** the same check also makes the background notifier start when
+  you log in (XDG autostart on Linux, a Startup-folder shortcut on Windows, a LaunchAgent on
+  macOS), so mail is announced without opening the window first. It has no menu entry, shows no
+  window, and exits at once when nobody is signed in. It is on by default; switch it off with
+  "Keep checking for mail in the background" in Settings (it then exits straight after login), or
+  delete the login entry (it is not re-created), or set `GMAIL_NATIVE_NO_AUTOSTART=1`. At login it
+  waits patiently for the keyring to unlock before giving up.
 - **Windows:** the binary is not code-signed, so SmartScreen may warn on first launch.
 - **macOS:** the binary is not notarised. If Gatekeeper blocks a downloaded copy, run
   `xattr -d com.apple.quarantine gmail-native` once (the installer script is not affected).
@@ -224,7 +244,8 @@ src/db/           SQLCipher schema, key management, cache queries and FTS5 searc
 src/mail/         MIME body parsing, HTML sanitization, bounded DOM
 src/gui/          egui interface: window, sidebar, list, conversation, compose, settings
 src/notifier.rs   Headless new-mail notifier
-data/             Desktop entry, AppStream metainfo, application icon
+src/integration.rs  Creates the app entry and icon on Linux, Windows and macOS
+data/             Desktop entry, notifier login entry, AppStream metainfo, application icon
 packaging/        Arch Linux PKGBUILD
 ```
 

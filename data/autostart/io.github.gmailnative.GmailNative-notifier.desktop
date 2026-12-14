@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Gmail Native notifier
+Comment=Shows new-mail notifications while the window is closed
+Exec=gmail-native --background
+Icon=io.github.gmailnative.GmailNative
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=10

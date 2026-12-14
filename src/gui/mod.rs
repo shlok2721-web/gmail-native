@@ -42,54 +42,20 @@ impl eframe::App for App {
     }
 }
 
-/// A small generated window icon (a red rounded square with an envelope).
+/// The window icon: the same generated red envelope the application entry uses.
 fn window_icon() -> egui::IconData {
-    const N: usize = 64;
-    let mut rgba = vec![0u8; N * N * 4];
-    let put = |rgba: &mut Vec<u8>, x: usize, y: usize, c: [u8; 4]| {
-        let i = (y * N + x) * 4;
-        rgba[i..i + 4].copy_from_slice(&c);
-    };
-    for y in 0..N {
-        for x in 0..N {
-            // Rounded square.
-            let (dx, dy) = (
-                (x as f32 - 31.5).abs() - 24.0,
-                (y as f32 - 31.5).abs() - 24.0,
-            );
-            let outside = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() - 8.0;
-            if outside <= 0.0 {
-                put(&mut rgba, x, y, [0xc5, 0x22, 0x1f, 0xff]);
-            }
-        }
-    }
-    // Envelope: white body with a flap line.
-    for y in 20..44 {
-        for x in 14..50 {
-            put(&mut rgba, x, y, [255, 255, 255, 255]);
-        }
-    }
-    for x in 14..50usize {
-        let t = (x as f32 - 14.0) / 36.0;
-        let y = 20.0 + 12.0 * (1.0 - (2.0 * t - 1.0).abs());
-        for dy in 0..3 {
-            put(
-                &mut rgba,
-                x,
-                (y as usize + dy).min(N - 1),
-                [0xc5, 0x22, 0x1f, 0xff],
-            );
-        }
-    }
+    const N: u32 = 128;
     egui::IconData {
-        rgba,
-        width: N as u32,
-        height: N as u32,
+        rgba: crate::integration::icon_rgba(N),
+        width: N,
+        height: N,
     }
 }
 
 pub fn run() {
     crate::init_logging();
+    // Give the app its own menu entry and icon on this desktop (see `integration`).
+    crate::integration::ensure_registered();
     // Start the async runtime before the window so the first requests have somewhere to run.
     let _ = crate::platform::runtime();
     let config = Config::load();

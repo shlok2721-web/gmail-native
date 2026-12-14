@@ -48,6 +48,14 @@ try {
     $Link.Description = 'A small, private, native Gmail client'
     $Link.Save()
 
+    # Let the app register itself without opening a window: the Start Menu icon and the
+    # login shortcut for the notifier (the same exe, run with --background).
+    try {
+        Start-Process -FilePath (Join-Path $InstallDir 'gmail-native.exe') -ArgumentList '--register' -Wait -WindowStyle Hidden
+    } catch {
+        Write-Host "    (could not register the login entry now; it is created the first time you start the app)"
+    }
+
     Write-Host "==> Done. Installed to $InstallDir (Start Menu: Gmail Native)."
     Write-Host '    Windows SmartScreen may warn on first launch because the binary is not code-signed.'
 }

@@ -1,6 +1,7 @@
 //! Headless new-mail notifier: `gmail-native --background`.
 //!
-//! Started by the window when it closes in background mode. It never creates a window or any
+//! Started by the window when it closes in background mode, and at login by the entry that
+//! `integration` creates, so notifications work after a reboot. It never creates a window or any
 //! UI state; it polls Gmail every few seconds, shows desktop notifications, and quits as soon
 //! as a window is open again (see `ipc`). A click on a notification (Linux) reopens the window
 //! at that conversation.
@@ -31,6 +32,20 @@ const MAX_SIGNED_OUT_STRIKES: u32 = 20;
 /// noticed, not only brand-new conversation ids.
 type Seen = HashMap<String, (u32, Timestamp)>;
 
+/// How long to wait between attempts to read the credential store at start-up (about nine
+/// minutes in all). Only the notifier started at login needs this: the session's keyring can
+/// come up a little after the autostart entries run.
+static STARTUP_RETRY_DELAYS: [std::time::Duration; 8] = [
+    std::time::Duration::from_secs(5),
+    std::time::Duration::from_secs(10),
+    std::time::Duration::from_secs(15),
+    std::time::Duration::from_secs(30),
+    std::time::Duration::from_secs(60),
+    std::time::Duration::from_secs(120),
+    std::time::Duration::from_secs(120),
+    std::time::Duration::from_secs(180),
+];
+
 pub fn run() {
     let Some(_notifier_slot) = ipc::hold_notifier_lock() else {
         return; // one is already running
@@ -53,8 +68,26 @@ async fn run_loop() {
         return;
     };
 
-    let Some(client) = build_client(&config, &email).await else {
-        return;
+    // Started at login, the keyring may not be unlocked yet. Wait for it instead of giving up
+    // for good on the first failed read.
+    let mut waits = STARTUP_RETRY_DELAYS.iter();
+    let client = loop {
+        match build_client(&config, &email).await {
+            Startup::Ready(client) => break client,
+            Startup::Nothing => return,
+            Startup::Retry => {
+                let Some(delay) = waits.next() else {
+                    tracing::warn!("the credential store stayed unavailable; giving up");
+                    return;
+                };
+                tracing::info!(seconds = delay.as_secs(), "credential store not ready; waiting");
+                tokio::time::sleep(*delay).await;
+                // A window may have opened meanwhile; it does the job itself.
+                if ipc::gui_is_running() {
+                    return;
+                }
+            }
+        }
     };
 
     let mut known: Option<Seen> = None;
@@ -151,7 +184,16 @@ async fn check_mail(
 /// Resolves the OAuth client and refresh token and builds a [`GmailClient`], exactly as
 /// `crate::session::restore` does, but without opening the local SQLCipher cache (see
 /// the module doc).
-async fn build_client(config: &Config, email: &str) -> Option<GmailClient> {
+/// What [`build_client`] found.
+enum Startup {
+    Ready(GmailClient),
+    /// Nothing to do, and nothing that waiting would change (no account, no credential, ...).
+    Nothing,
+    /// The credential store could not be read; it may simply not be unlocked yet.
+    Retry,
+}
+
+async fn build_client(config: &Config, email: &str) -> Startup {
     // The client this account signed in with (each account may use its own), else the
     // shared default.
     let resolved = credential_store::resolve_for(
@@ -162,27 +204,27 @@ async fn build_client(config: &Config, email: &str) -> Option<GmailClient> {
     .await;
     let Some(oauth) = resolved.client else {
         tracing::info!("no OAuth client configured; nothing to do");
-        return None;
+        return Startup::Nothing;
     };
     let refresh_token = match token_store::load(email).await {
         Ok(Some(token)) => token,
         Ok(None) => {
             tracing::info!("no stored credential for {email}; nothing to do");
-            return None;
+            return Startup::Nothing;
         }
         Err(error) => {
             tracing::warn!(%error, "could not read the stored credential");
-            return None;
+            return Startup::Retry;
         }
     };
     let http = match build_http_client() {
         Ok(http) => http,
         Err(error) => {
             tracing::warn!(%error, "could not build the HTTP client");
-            return None;
+            return Startup::Nothing;
         }
     };
-    Some(GmailClient::new(http, oauth, refresh_token, None))
+    Startup::Ready(GmailClient::new(http, oauth, refresh_token, None))
 }
 
 async fn handle_page(

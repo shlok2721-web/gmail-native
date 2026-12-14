@@ -2,7 +2,8 @@
 # Gmail Native - installer for Linux and macOS (x86_64 and arm64).
 #
 # Downloads the latest release archive for this machine, verifies its SHA-256 checksum and
-# installs the binary to ~/.local/bin. On Linux it also installs the icon and a menu entry.
+# installs the binary to ~/.local/bin. It also sets up the menu entry, icon and the
+# notifier's login entry (the notifier is the same binary, run with --background).
 # No sudo, nothing outside your home directory is touched.
 #
 # Note: the checksum is published next to the archive, so it protects against corrupted or
@@ -81,6 +82,11 @@ if [ "${os}" = "Linux" ]; then
     echo "    If none is running, install one (gnome-keyring, KWallet or KeePassXC)."
   fi
 fi
+
+# Let the app register itself without opening a window: the menu entry and icon (macOS gets an
+# app in ~/Applications) plus the notifier's login entry, so new-mail notifications start
+# at every login. The notifier is this same binary run with --background.
+"${BIN_DIR}/${BIN_NAME}" --register >/dev/null 2>&1 || true
 
 case ":${PATH}:" in
   *":${BIN_DIR}:"*) ;;
