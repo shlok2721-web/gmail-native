@@ -93,7 +93,7 @@ markup5ever_rcdom = "0.40"
 # Sending pasted HTML: CSS inliner. `default-features = false` is a *privacy* requirement:
 # the default `http` and `file` features would let a pasted `<link>` make the app fetch a URL
 # or read a local file.
-css-inline = { version = "0.25", default-features = false }
+css-inline = { version = "0.28", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1"
